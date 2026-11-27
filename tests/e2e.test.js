@@ -1,4 +1,4 @@
-﻿const { chromium } = require('playwright');
+const { chromium } = require('playwright');
 require('fs').mkdirSync(require('path').join(__dirname, 'shots'), { recursive: true });
 (async () => {
   const b = await chromium.launch();
@@ -12,7 +12,7 @@ require('fs').mkdirSync(require('path').join(__dirname, 'shots'), { recursive: t
   await p.fill('#gateCode', 'test1234'); await p.click('#gateForm button'); await p.waitForTimeout(400); log('접속 코드 통과');
   await p.click('[data-ob=next]');
   await p.screenshot({ path: __dirname + '/shots/01_site.png' });
-  await p.click('[data-ob-site=child]'); await p.click('[data-ob=next]');
+  await p.click('[data-ob-site=child]'); await p.fill('#obName', '해나래 돌봄센터'); await p.click('[data-ob=next]');
   for (let i = 0; i < 5; i++) await p.click(`[data-ob-agree="${i}"]`);
   await p.screenshot({ path: __dirname + '/shots/02_principles.png' });
   await p.click('[data-ob=next]');
@@ -71,6 +71,17 @@ require('fs').mkdirSync(require('path').join(__dirname, 'shots'), { recursive: t
   await p.click('[data-act=verifyAudit]'); await p.waitForTimeout(800);
   log('조작 후 검사:', (await p.$eval('.overlay h3', e => e.textContent)).trim());
   await p.click('.overlay [data-close]');
+  // facility switch
+  await p.click('.nav-btn[data-go=today]');
+  await p.click('#facChip'); await p.waitForTimeout(200);
+  await p.fill('#nfN', '햇살노인요양원'); await p.selectOption('#nfT', 'facility'); await p.click('#nfOk'); await p.waitForTimeout(400);
+  const f1 = await p.evaluate(() => ({ n: Object.keys(APP.data.fac).length, name: facName(D()), site: D().site, subs: D().subjects.map(s => s.tag).join(',') }));
+  log('시설 추가·전환:', JSON.stringify(f1));
+  await p.screenshot({ path: __dirname + '/shots/12_facility.png' });
+  await p.click('#facChip'); await p.waitForTimeout(200);
+  await p.click('[data-fac-go]'); await p.waitForTimeout(300);
+  const f2 = await p.evaluate(() => ({ name: facName(D()), recs: D().records.length }));
+  log('원래 시설로 돌아옴(기록 분리 유지):', JSON.stringify(f2));
   // privacy screen
   await p.evaluate(() => privacyOn()); await p.waitForTimeout(200);
   await p.screenshot({ path: __dirname + '/shots/11_privacy.png' });
@@ -81,6 +92,7 @@ require('fs').mkdirSync(require('path').join(__dirname, 'shots'), { recursive: t
   log('저장 데이터에 실명 평문 없음:', !/김하준|하준|이서윤/.test(enc), '/ 길이', enc.length);
   for (const k of '2580') await p.click(`[data-pin=lock][data-k="${k}"]`); await p.waitForTimeout(1500);
   log('잠금 해제:', !!(await p.$('.nav-btn')));
+  log('잠금 후에도 시설 2곳 유지:', await p.evaluate(() => Object.keys(APP.data.fac).length));
   // mobile
   const m = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await m.goto('http://localhost:3456/'); await m.waitForTimeout(500);

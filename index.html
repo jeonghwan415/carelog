@@ -310,6 +310,19 @@ table.log td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
 @media print{#wm{display:block}.side,.tabbar,.logi,.top{display:none}}
 @media (max-width:900px){.g3{grid-template-columns:1fr}}
 
+/* ---------- v4: 시설 바꾸기 ---------- */
+.fac-mini{border:0;background:none;padding:0;font-size:11.5px;color:var(--ink3);font-weight:600;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;text-align:left}
+.fac-mini:hover{color:var(--shiba-d)}
+.fac-chip{display:inline-flex;align-items:center;gap:7px;margin-top:8px;border:1px solid var(--line2);background:#fff;border-radius:99px;padding:6px 8px 6px 12px;font-size:13px;color:var(--ink2);max-width:100%;flex-wrap:wrap}
+.fac-chip:hover{border-color:var(--shiba)}
+.fac-chip b{color:var(--ink)}
+.fac-chip em{font-style:normal;font-size:11px;font-weight:700;background:var(--shiba-l);color:var(--shiba-d);border-radius:99px;padding:1px 7px}
+.fac-chip .sw{background:var(--ink);color:#fff;border-radius:99px;padding:2px 10px;font-weight:700;font-size:12px}
+.fac-list{display:flex;flex-direction:column;gap:8px;margin-top:12px;max-height:46vh;overflow:auto}
+.fac-item{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.fac-item.on{border-color:var(--shiba);background:var(--shiba-l)}
+.fac-item .em{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:#fff;font-weight:800;flex:none}
+
 </style>
 </head>
 <body>
@@ -653,7 +666,12 @@ function showGate(msg) {
   });
   setTimeout(() => { const c = $('#gateCode'); if (c) c.focus(); }, 30);
 }
-const D = () => APP.data;
+const D = () => (APP.data && APP.data.fac ? APP.data.fac[APP.data.cur] : null);
+/* ---------- 여러 시설: 저장소 = { v:2, cur, fac:{ id: 시설 데이터 } } ---------- */
+function wrapRoot(fd, name) { const id = 'f' + uid(); fd.id = id; fd.settings.orgName = name || fd.settings.orgName || ''; return { v: 2, cur: id, fac: { [id]: fd } }; }
+function migrateRoot(o) { if (o && o.fac) return o; return wrapRoot(o, o.settings && o.settings.orgName); }
+function facName(f) { return (f.settings && f.settings.orgName) || SITES[f.site].name; }
+function buildEmpty(site) { const d = buildSeed(site); d.subjects = []; d.records = []; d.handovers = []; d.nextNo = 1; d.nextSubj = 0; d.demo = false; return d; }
 const site = () => SITES[D().site];
 const subjOf = id => D().subjects.find(s => s.id === id);
 const isAdmin = () => D().settings.role === 'admin';
@@ -815,6 +833,7 @@ function showOnboarding() {
   } else if (st === 1) {
     body = `<h2 class="jua">어느 현장에서 일하세요?</h2><p class="hint" style="color:var(--ink3)">현장에 맞춰 기록 항목과 서류 양식이 바뀌어요.</p>
       <div class="site-opts">${Object.entries(SITES).map(([k, s]) => `<button class="site-opt ${OB.site === k ? 'on' : ''}" data-ob-site="${k}"><span class="em" style="background:${s.color}">${s.name[0]}</span><span><b>${s.name}</b><br><span style="font-size:13px;color:var(--ink3)">${s.docs.map(d => d[1].replace(/ \(.+\)/, '')).join(' · ')}</span></span></button>`).join('')}</div>
+      <div class="field"><label>시설 이름 (선택)</label><input class="inp" id="obName" maxlength="40" placeholder="예) 행복종합사회복지관" value="${esc(OB.name || '')}"><span class="hint" style="color:var(--ink3);font-size:12px">여러 시설을 쓰면 나중에 "오늘" 화면에서 바꿀 수 있어요.</span></div>
       <div class="btns" style="justify-content:space-between"><button class="btn sec" data-ob="prev">이전</button><button class="btn pri" data-ob="next">다음</button></div>`;
   } else if (st === 2) {
     const P = PRINCIPLES;
@@ -847,7 +866,7 @@ async function obPin(k) {
   }
 }
 async function finishOnboarding(pin) {
-  APP.data = buildSeed(OB.site);
+  APP.data = wrapRoot(buildSeed(OB.site), (OB.name || '').trim());
   makeHandover('이전 근무자', true);
   if (CRYPTO_OK) {
     APP.salt = crypto.getRandomValues(new Uint8Array(16));
@@ -881,7 +900,7 @@ async function lockPinKey(k) {
   const pin = lockPin; lockPin = '';
   try {
     if (APP.memOnly) { if (pin !== APP.memPin) throw new Error('bad'); APP.data = APP._memData; }
-    else { const o = await openData(pin, lsGet(STORE_KEY)); APP.key = o.key; APP.salt = o.salt; APP.data = o.data; }
+    else { const o = await openData(pin, lsGet(STORE_KEY)); APP.key = o.key; APP.salt = o.salt; APP.data = migrateRoot(o.data); }
     APP.pinFails = 0; audit('잠금 해제', ''); enterApp(false);
   } catch (e) {
     APP.pinFails++;
@@ -975,7 +994,7 @@ function render() {
   const title = NAV.find(n => n[0] === APP.view)[1];
   $('#appRoot').innerHTML = `<div class="app">
     <aside class="side">
-      <div class="brand">${shiba('happy', 42)}<div><div class="name jua">케어로그</div><div class="sub">${S.name}</div></div></div>
+      <div class="brand">${shiba('happy', 42)}<div><div class="name jua">케어로그</div><button class="fac-mini" data-act="facPick" title="시설 바꾸기">${esc(facName(D()))} ▾</button></div></div>
       ${NAV.map(navBtn).join('')}
       <div class="side-foot">${icon('lock', 'style="width:14px;height:14px;vertical-align:-2px"')} <b>${APP.memOnly ? '세션에만 보관' : '이 기기에 암호화 저장'}</b><br>${D().settings.lockMin}분 동안 쓰지 않으면 잠겨요</div>
     </aside>
@@ -1052,6 +1071,59 @@ document.addEventListener('copy', e => {
   if (hit) { e.preventDefault(); e.clipboardData.setData('text/plain', o); toast('복사한 내용에서 이름과 번호를 가렸어요'); audit('복사 보호', '이름·번호 가림'); }
 });
 
+/* ---------- 시설 바꾸기 ---------- */
+function facModal() {
+  const root = APP.data, adm = isAdmin();
+  const list = Object.values(root.fac);
+  const m = modal(`<h3>${icon('home', 'style="width:20px;height:20px;vertical-align:-4px"')} 시설 바꾸기</h3>
+    <p class="hint">시설마다 대상자·기록·인수인계·열람 기록이 따로 보관되고, 모두 같은 PIN으로 암호화돼요.</p>
+    <div class="fac-list">${list.map(f => `<div class="fac-item ${f.id === root.cur ? 'on' : ''}">
+      <span class="em" style="background:${SITES[f.site].color}">${esc(facName(f)[0])}</span>
+      <div style="flex:1;min-width:0"><b>${esc(facName(f))}</b><div class="hint">${SITES[f.site].name} · ${f.subjects.length}명 · 기록 ${f.records.length}건${f.demo === false ? '' : ' · 가상 데이터'}</div></div>
+      ${f.id === root.cur ? '<span class="chip safe">지금 시설</span>' : `<button class="btn sm pri" data-fac-go="${f.id}">이 시설로</button>${adm ? `<button class="btn sm dng" data-fac-del="${f.id}" title="시설 삭제">${icon('trash')}</button>` : ''}`}
+    </div>`).join('')}</div>
+    <details style="margin-top:14px" ${list.length === 1 ? 'open' : ''}><summary style="cursor:pointer;font-weight:700">+ 새 시설 추가</summary>
+      <div class="field" style="margin-top:10px"><label>시설 이름</label><input class="inp" id="nfN" maxlength="40" placeholder="예) 햇살노인요양원"></div>
+      <div class="field"><label>시설 유형</label><select class="inp" id="nfT">${Object.entries(SITES).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13.5px;margin-bottom:10px"><input type="checkbox" id="nfDemo" checked style="accent-color:var(--shiba)">시연용 가상 데이터로 채우기</label>
+      <button class="btn sec" id="nfOk" ${adm ? '' : 'disabled'}>${icon('plus')}시설 추가</button>${adm ? '' : '<span class="hint" style="margin-left:8px">시설 추가·삭제는 관리자만 할 수 있어요</span>'}
+    </details>
+    <div class="btns" style="justify-content:flex-end;margin-top:14px"><button class="btn sec" data-close>닫기</button></div>`);
+  $$('[data-fac-go]', m.el).forEach(b => b.onclick = () => { m.close(); switchFacility(b.dataset.facGo); });
+  $$('[data-fac-del]', m.el).forEach(b => b.onclick = () => {
+    const f = root.fac[b.dataset.facDel];
+    const c = modal(`<h3 style="color:var(--red)">시설 삭제</h3><p style="font-size:14px">"${esc(facName(f))}"의 대상자 ${f.subjects.length}명, 기록 ${f.records.length}건이 <b>모두 파기</b>되고 되돌릴 수 없어요. 계속하려면 시설 이름을 적어 주세요.</p><div class="field"><input class="inp" id="fdN" placeholder="${esc(facName(f))}"></div><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn dng" id="fdOk">삭제</button></div>`);
+    $('#fdOk', c.el).onclick = () => { if ($('#fdN', c.el).value.trim() !== facName(f)) { $('#fdN', c.el).classList.add('shake'); return; } delete root.fac[f.id]; audit('시설 삭제', `${facName(f)} · 기록 ${f.records.length}건 파기`); persist(); c.close(); m.close(); facModal(); };
+  });
+  const ok = $('#nfOk', m.el); if (ok) ok.onclick = () => {
+    const name = $('#nfN', m.el).value.trim(), type = $('#nfT', m.el).value;
+    if (!name) { $('#nfN', m.el).classList.add('shake'); toast('시설 이름을 넣어 주세요'); return; }
+    if (Object.values(root.fac).some(f => facName(f) === name)) { toast('같은 이름의 시설이 있어요'); return; }
+    const fd = $('#nfDemo', m.el).checked ? buildSeed(type) : buildEmpty(type);
+    if (fd.demo !== false) makeHandoverFor(fd);
+    fd.id = 'f' + uid(); fd.settings.orgName = name;
+    Object.assign(fd.settings, { lockMin: D().settings.lockMin, aiPref: D().settings.aiPref, voicePref: D().settings.voicePref, bigText: D().settings.bigText, logi: D().settings.logi });
+    root.fac[fd.id] = fd;
+    audit('시설 추가', `${name} (${SITES[type].name})`);
+    persist(); m.close(); switchFacility(fd.id);
+  };
+}
+function makeHandoverFor(fd) { const keep = APP.data.cur; const tmp = 'tmp' + uid(); APP.data.fac[tmp] = fd; APP.data.cur = tmp; makeHandover('이전 근무자', true); delete APP.data.fac[tmp]; APP.data.cur = keep; }
+function switchFacility(id) {
+  const root = APP.data; if (!root.fac[id] || id === root.cur) return;
+  if (APP.drafts.length && !confirmDrafts()) return;
+  const from = facName(D());
+  audit('시설 전환', `→ ${facName(root.fac[id])}`);
+  root.cur = id;
+  if (!D().docs) D().docs = [];
+  audit('시설 전환', `${from} → 이 시설`);
+  Object.assign(APP, { drafts: [], recText: '', recSubj: null, selSubj: null, unmasked: {}, docType: null, docOut: '', docSubj: 'all', subjCat: '전체', libQ: '' });
+  document.body.classList.toggle('big', !!D().settings.bigText);
+  persist(); go('today', true);
+  logiSay(`${facName(D())}(으)로 왔어요! ${D().subjects.length ? `${site().who} ${D().subjects.length}명의 기록을 보여드릴게요.` : '아직 대상자가 없어요. "대상자"에서 먼저 등록해 주세요.'}`, 'happy');
+}
+function confirmDrafts() { toast(`저장하지 않은 정리 기록 ${APP.drafts.length}건이 있어요. 먼저 저장하거나 버려 주세요`); go('record'); return false; }
+
 /* ---------- 연결 상태 ---------- */
 function statusDots() {
   const ai = aiProvider(), v = voiceProvider();
@@ -1109,7 +1181,8 @@ VIEWS.today = () => {
   <div class="card hero" style="display:flex;gap:16px;align-items:center;background:linear-gradient(120deg,#FFF 0%,#FFF1E0 100%)">
     ${shiba('happy', 72)}
     <div style="flex:1"><div class="jua" style="font-size:20px">${hi}, 선생님!</div>
-      <div class="hint" style="font-size:13.5px">${kDate(t)} · ${site().name} · ${D().subjects.length}명 담당 · 단축키 <span class="kbd">N</span> 새 기록</div></div>
+      <div class="hint" style="font-size:13.5px">${kDate(t)} · ${D().subjects.length}명 담당 · 단축키 <span class="kbd">N</span> 새 기록</div>
+      <button class="fac-chip" data-act="facPick" id="facChip">${icon('home', 'style="width:15px;height:15px"')}<b>${esc(facName(D()))}</b><span>${esc(site().name)}</span>${Object.keys(APP.data.fac).length > 1 ? `<em>${Object.keys(APP.data.fac).length}곳</em>` : ''}<span class="sw">시설 바꾸기 ▾</span></button></div>
     <button class="btn pri" id="heroRecord" data-go="record">${icon('mic')}기록하기</button>
   </div>
   <div class="flow">
@@ -1497,8 +1570,8 @@ VIEWS.settings = () => {
     <div class="field" style="margin-top:12px"><label>기관 이름 (서류·안내문에 표시)</label><input class="inp" data-set-s="orgName" maxlength="40" placeholder="예) 행복종합사회복지관" value="${esc(st.orgName || '')}"></div>
     ${sw('logiVoice', '보리 목소리', voiceProvider() ? `${PROV_NAME[voiceProvider()]} 목소리로 안내를 읽어요` : '이 환경에서는 소리를 쓸 수 없어요')}
     <div class="btns" style="margin-top:14px"><button class="btn sec" data-act="tourStart">${icon('help')}둘러보기 다시 하기</button></div></div>
-    <div class="card"><h3>현장</h3><p class="hint">지금: ${site().name}. 바꾸면 시연용 가상 데이터가 새로 만들어져요.</p>
-      <div class="btns" style="margin-top:10px">${Object.entries(SITES).map(([k, s]) => `<button class="btn sm ${D().site === k ? 'pri' : 'sec'}" data-act="switchSite" data-v="${k}">${s.name}</button>`).join('')}</div>
+    <div class="card"><h3>시설</h3><p class="hint">지금: ${esc(facName(D()))} (${site().name}) · 등록된 시설 ${Object.keys(APP.data.fac).length}곳. 시설마다 대상자·기록·열람 기록이 따로 보관돼요.</p>
+      <div class="btns" style="margin-top:10px"><button class="btn sm pri" data-act="facPick">${icon('home')}시설 바꾸기·추가</button></div>
       <h3 style="margin-top:22px">단축키</h3><div class="hint" style="line-height:2"><span class="kbd">N</span> 새 기록 · <span class="kbd">L</span> 잠그기 · <span class="kbd">?</span> 도움말 · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> 정리하기</div>
       <h3 style="margin-top:22px">AI·음성 연결</h3>
       <div class="rule-row"><span class="grow">AI 정리</span><select class="inp" style="width:auto;padding:6px 10px" data-set-s="aiPref">${[['auto', '자동 (OpenRouter → Claude)'], ['openrouter', 'OpenRouter만'], ['claude', 'Claude만']].map(([v, n]) => `<option value="${v}" ${(st.aiPref || 'auto') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
@@ -1571,6 +1644,7 @@ const ACT = {
   libRestore: el => { const d = D().docs.find(x => x.id === el.dataset.id); d.deleted = false; audit('서류 되살림', d.title); persist(); render(); },
   libPurge: el => { const d = D().docs.find(x => x.id === el.dataset.id); const m = modal(`<h3 style="color:var(--red)">영구 삭제</h3><p style="font-size:14px">"${esc(d.title)}"을(를) 영구 삭제할까요? 되돌릴 수 없어요.</p><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn dng" id="pgOk">영구 삭제</button></div>`); $('#pgOk', m.el).onclick = () => { D().docs = D().docs.filter(x => x.id !== d.id); audit('서류 영구 삭제', d.title); persist(); m.close(); render(); }; },
   conn: () => connModal(),
+  facPick: () => facModal(),
   quick: el => { const t = $('#recText'); const q = el.dataset.q; t.value = (t.value.trim() ? t.value.trim() + ', ' : '') + q; APP.recText = t.value; updatePreview(); t.focus(); },
   subjEdit: el => {
     const s = el.dataset.id ? subjOf(el.dataset.id) : null;
@@ -1621,8 +1695,6 @@ const ACT = {
   wipe: () => { const m = modal(`<h3 style="color:var(--red)">전체 파기</h3><p style="font-size:14px">이 기기의 케어로그 기록, 인수인계, 열람 기록이 <b>모두 지워지고 되돌릴 수 없어요</b>. 계속하려면 아래에 <b>파기</b>라고 적어 주세요.</p><div class="field"><input class="inp" id="wp" placeholder="파기"></div><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn dng" id="wpOk">모두 지우기</button></div>`);
     $('#wpOk', m.el).onclick = () => { if ($('#wp', m.el).value.trim() !== '파기') { $('#wp', m.el).classList.add('shake'); return; } lsDel(STORE_KEY); APP.data = null; APP._memData = null; APP.drafts = []; m.close(); $('#appRoot').innerHTML = ''; $('#logi').classList.add('hidden'); Object.assign(OB, { step: 0, pin1: '', pin2: '', agree: PRINCIPLES.map(() => false) }); showOnboarding(); toast('모두 파기했어요'); }; },
   dlAudit: () => exportGuard('열람 기록 내려받기', true, purpose => saveFile(`케어로그_열람기록_${today()}.csv`, [['시각', '역할', '행동', '내용', '해시']].concat(D().audit.map(a => [a.t, a.who, a.action, a.detail, a.h || ''])).map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'))),
-  switchSite: el => { const k = el.dataset.v; if (k === D().site) return; const m = modal(`<h3>${SITES[k].name}(으)로 바꿀까요?</h3><p style="font-size:14px">시연용 가상 데이터가 새로 만들어지고, 지금 기록은 사라져요.</p><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn pri" id="swOk">바꾸기</button></div>`);
-    $('#swOk', m.el).onclick = () => { const keep = { settings: D().settings, audit: D().audit }; APP.data = buildSeed(k); Object.assign(APP.data, keep); APP.data.settings.role = 'staff'; makeHandover('이전 근무자', true); APP.drafts = []; APP.selSubj = null; APP.docType = null; APP.docOut = ''; audit('현장 변경', SITES[k].name); persist(); m.close(); go('today'); }; }
 };
 function maskedToCode(t) { let o = String(t); D().subjects.forEach(s => { o = o.split(maskName(s.name)).join(s.code); }); return pseudonymize(o, D().subjects).text; }
 function syncDrafts() {
@@ -1658,6 +1730,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'recText') { APP.recText = e.target.value; updatePreview(); }
   if (e.target.id === 'libQ') { APP.libQ = e.target.value; clearTimeout(libT); libT = setTimeout(() => { render(); const q = $('#libQ'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 300); }
   if (e.target.id === 'docDir') APP.docDir = e.target.value;
+  if (e.target.id === 'obName') OB.name = e.target.value;
 });
 document.addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
