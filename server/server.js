@@ -68,14 +68,24 @@ function sameOrigin(req) {
 
 /* ---------- 속도 제한 ---------- */
 const buckets = new Map();
+// 접속자 주소: 맨 앞 X-Forwarded-For 값은 사용자가 꾸밀 수 있다.
+// Railway 같은 프록시 뒤에서는 프록시가 마지막에 붙인 값만 믿는다 (TRUST_PROXY=1, 기본값).
+const TRUST_PROXY = process.env.TRUST_PROXY !== '0';
+function clientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(x => x.trim()).filter(Boolean);
+  return (TRUST_PROXY && xff.length ? xff[xff.length - 1] : req.socket.remoteAddress) || 'unknown';
+}
 function limited(req, key, max, perMs) {
-  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = clientIp(req);
   const k = key + ':' + ip, now = Date.now();
   const b = buckets.get(k) || { n: 0, t: now };
   if (now - b.t > perMs) { b.n = 0; b.t = now; }
   b.n++; buckets.set(k, b);
   return b.n > max;
 }
+// 주소를 바꿔 가며 시도해도 서버 전체로 한도를 둔다
+const globalB = new Map();
+function globalLimited(key, max, perMs) { const now = Date.now(); const b = globalB.get(key) || { n: 0, t: now }; if (now - b.t > perMs) { b.n = 0; b.t = now; } b.n++; globalB.set(key, b); return b.n > max; }
 setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (now - b.t > 3600e3) buckets.delete(k); }, 600e3).unref();
 
 /* ---------- 본문 읽기 ---------- */
@@ -95,7 +105,8 @@ const PII = [
   [/0\d{1,2}-\d{3,4}-\d{4}/g, '[전화번호 삭제]'],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[이메일 삭제]'],
   [/[가-힣]+(시|구|군)\s?[가-힣0-9]+(로|길|동)\s?\d+(-\d+)?(번지)?/g, '[주소 삭제]'],
-  [/\d{1,4}동\s?\d{1,4}호/g, '[호수 삭제]']
+  [/\d{1,4}동\s?\d{1,4}호/g, '[호수 삭제]'],
+  [/[가-힣]{2,}(초등학교|중학교|고등학교|대학교|병원|의원|요양원|요양병원|복지관|아동센터|교회|성당|아파트|어린이집|유치원)/g, '[기관·장소명]']
 ];
 function scrub(t) { let o = String(t || ''); let hits = 0; PII.forEach(([re, rep]) => { o = o.replace(re, () => { hits++; return rep; }); }); return { text: o, hits }; }
 
@@ -158,7 +169,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (url.pathname === '/api/login' && req.method === 'POST') {
-        if (limited(req, 'login', 8, 10 * 60e3)) return send(res, 429, { error: '잠시 후 다시 시도해 주세요' });
+        if (limited(req, 'login', 8, 10 * 60e3) || globalLimited('login', 60, 10 * 60e3)) return send(res, 429, { error: '잠시 후 다시 시도해 주세요' });
         const { code } = await readJson(req, 1024);
         const a = Buffer.from(String(code || '')), b = Buffer.from(ACCESS_CODE);
         const ok = !ACCESS_CODE || (a.length === b.length && crypto.timingSafeEqual(a, b));

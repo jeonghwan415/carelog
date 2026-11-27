@@ -117,7 +117,10 @@ function pseudonymize(text, subjects) {
   const map = {};
   // 긴 이름부터 치환
   const pairs = [];
-  subjects.forEach(s => { pairs.push([s.name, s.code]); const g = givenName(s.name); if (g !== s.name && g.length >= 2) pairs.push([g, s.code]); });
+  subjects.forEach(s => {
+    pairs.push([s.name, s.code]); const g = givenName(s.name); if (g !== s.name && g.length >= 2) pairs.push([g, s.code]);
+    (s.rel || []).forEach(n => { n = String(n).trim(); if (n.length >= 2) pairs.push([n, s.code + '의 관련인']); });
+  });
   pairs.sort((a, b) => b[0].length - a[0].length);
   pairs.forEach(([nm, code]) => { if (out.includes(nm)) { out = out.split(nm).join(code); map[code] = true; } });
   const found = [];
@@ -126,6 +129,7 @@ function pseudonymize(text, subjects) {
   out = out.replace(/0\d{1,2}-\d{3,4}-\d{4}/g, () => { found.push('전화번호'); return '[전화번호 삭제]'; });
   out = out.replace(/[가-힣]+(시|구|군)\s?[가-힣0-9]+(로|길|동)\s?\d+(-\d+)?(번지)?/g, () => { found.push('주소'); return '[주소 삭제]'; });
   out = out.replace(/\d{1,4}동\s?\d{1,4}호/g, () => { found.push('주소'); return '[호수 삭제]'; });
+  out = out.replace(/[가-힣]{2,}(초등학교|중학교|고등학교|대학교|병원|의원|요양원|요양병원|복지관|아동센터|교회|성당|아파트|어린이집|유치원)/g, () => { found.push('기관·장소 이름'); return '[기관·장소명]'; });
   return { text: out, codes: Object.keys(map), removed: [...new Set(found)] };
 }
 function unpseudo(text, subjects, masked = false) {
@@ -170,21 +174,31 @@ const CRYPTO_OK = !!(window.crypto && crypto.subtle);
 function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
 function lsDel(k) { try { localStorage.removeItem(k); } catch (e) { } }
-async function deriveKey(pin, salt) {
+async function deriveKey(pin, salt, iterations = 300000) {
   const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
-async function sealData(key, salt, obj) {
+async function pinHash(pin, saltB64) { const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']); const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(saltB64), iterations: 300000, hash: 'SHA-256' }, base, 256); return b64(bits); }
+async function sealData(key, salt, obj, pinLen = 6) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
-  return JSON.stringify({ v: 1, alg: 'AES-256-GCM/PBKDF2-SHA256-150k', salt: b64(salt), iv: b64(iv), ct: b64(ct) });
+  return JSON.stringify({ v: 1, alg: 'AES-256-GCM/PBKDF2-SHA256-300k', iter: 300000, pinLen, salt: b64(salt), iv: b64(iv), ct: b64(ct) });
 }
+/* PIN 강도 검사: 같은 숫자 반복, 연속 숫자, 두세 자리 반복 패턴, 흔한 번호 */
+function weakPin(p) {
+  if (/^(\d)\1+$/.test(p)) return true;
+  const d = [...p].map(Number), up = d.every((x, i) => !i || x === (d[i - 1] + 1) % 10), down = d.every((x, i) => !i || x === (d[i - 1] + 9) % 10);
+  if (up || down) return true;
+  if (/^(\d\d)\1+$/.test(p) || /^(\d\d\d)\1$/.test(p)) return true;
+  return ['112233', '123123', '102030', '111222', '121212', '520520', '1004', '0101', '7777'].includes(p);
+}
+const PIN_LEN = 6;
 async function openData(pin, raw) {
   const o = JSON.parse(raw);
   const salt = unb64(o.salt);
-  const key = await deriveKey(pin, salt);
+  const key = await deriveKey(pin, salt, o.iter || 150000);
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(o.iv) }, key, unb64(o.ct));
-  return { key, salt, data: JSON.parse(dec.decode(pt)) };
+  return { key, salt, pinLen: o.pinLen || 4, oldKdf: !o.iter, data: JSON.parse(dec.decode(pt)) };
 }
 
 /* ---------- 가상 데이터 ---------- */

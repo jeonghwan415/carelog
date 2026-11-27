@@ -48,10 +48,31 @@ function voiceProvider() {
   if ((pref === 'auto' || pref === 'claude') && APP.caps.tts) return 'claude';
   return null;
 }
+/* ---------- 해외(국외) 전송 고지·동의 ---------- */
+function ensureXfer(kind) {
+  if (APP.data && APP.data.xfer && APP.data.xfer.ok) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const m = modal(`<h3>해외 AI 서비스로 보내도 될까요?</h3>
+      <p style="font-size:14px">AI 정리·문장 다듬기·목소리 기능은 <b>해외(미국 등)에 서버가 있는 서비스</b>를 거쳐요. 보내기 전에 실명은 "대상자A"로, 전화·주민번호·주소는 지워요.</p>
+      <table class="log" style="margin:8px 0"><thead><tr><th>서비스</th><th>쓰는 곳</th><th>보내는 것</th></tr></thead><tbody>
+        <tr><td>OpenRouter와 연결된 AI 모델 회사</td><td>AI 정리·다듬기 (서버 버전)</td><td>가명 처리된 기록 문장</td></tr>
+        <tr><td>Anthropic (Claude)</td><td>AI 정리·목소리 (Claude 앱 버전)</td><td>가명 처리된 기록 문장</td></tr>
+        <tr><td>ElevenLabs</td><td>보리 목소리 (서버 버전)</td><td>안내 문장, 이름을 가린 인수인계</td></tr></tbody></table>
+      <div class="alert-box yellow"><div>가명 처리를 해도 건강·가정사 같은 내용은 그대로 가요. 실제 이용자 기록에 쓰려면 기관이 <b>국외 이전 사항(받는 곳·나라·목적·보관 기간)</b>을 알리고 동의를 받아야 해요. 거부하면 모든 정리를 이 기기 안에서만 해요.</div></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13.5px;margin:10px 0"><input type="checkbox" id="xfOk" style="margin-top:3px;accent-color:var(--shiba)"><span>위 내용을 확인했고, 기관 절차에 따라 이용자(보호자)에게 알리고 동의를 받았거나 가상 데이터로만 쓰고 있어요.</span></label>
+      <div class="btns" style="justify-content:flex-end"><button class="btn sec" id="xfNo">보내지 않을래요</button><button class="btn pri" id="xfYes" disabled>동의하고 사용</button></div>`);
+    let done = false; const fin = v => { if (done) return; done = true; m.close(); resolve(v); };
+    $('#xfOk', m.el).onchange = e => { $('#xfYes', m.el).disabled = !e.target.checked; };
+    $('#xfYes', m.el).onclick = () => { APP.data.xfer = { ok: true, at: new Date().toISOString() }; audit('해외 전송 동의', `${kind} · 가명 처리 문장만`); persist(); fin(true); render(); };
+    $('#xfNo', m.el).onclick = () => { audit('해외 전송 거부', kind); D().settings.ai = false; persist(); fin(false); toast('해외로 보내지 않고 이 기기 안에서만 정리할게요'); render(); };
+    m.el.addEventListener('click', e => { if (e.target === m.el) fin(false); });
+  });
+}
 let curAudio = null;
 async function voiceSpeak(text) {
   text = String(text).replace(/\*/g, '').slice(0, 590);
   const p = voiceProvider();
+  if (p && !(await ensureXfer('목소리'))) return;
   if (p === 'elevenlabs') {
     try {
       const r = await fetch('/api/tts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
@@ -126,7 +147,7 @@ let saveTimer = null;
 function persist() {
   if (!APP.data || APP.memOnly || !APP.key) return;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => { try { lsSet(STORE_KEY, await sealData(APP.key, APP.salt, APP.data)); } catch (e) { console.warn('save failed', e); } }, 150);
+  saveTimer = setTimeout(async () => { try { lsSet(STORE_KEY, await sealData(APP.key, APP.salt, APP.data, APP.pinLen || PIN_LEN)); } catch (e) { console.warn('save failed', e); } }, 150);
 }
 /* 열람 기록은 해시 사슬로 묶어 위변조를 확인할 수 있게 한다 */
 let auditQ = Promise.resolve();
@@ -233,10 +254,10 @@ function tourGo(i) {
 /* ---------- 온보딩 ---------- */
 const PRINCIPLES = [
   'AI는 판단하지 않아요. 정리한 초안은 제가 확인한 뒤에만 저장돼요.',
-  'AI에는 실명 대신 "대상자A" 같은 코드만 보내고, 전화번호·주민번호·주소는 지워서 보내요. 개인정보 동의가 확인되지 않은 대상자 기록은 AI로 보내지 않아요.',
+  'AI에는 실명 대신 "대상자A" 같은 코드만 보내고, 전화번호·주민번호·주소는 지워서 보내요. AI·목소리 서비스는 해외에 있어서 처음 쓸 때 따로 동의를 받아요. 개인정보 동의가 확인되지 않은 대상자 기록은 AI로 보내지 않아요.',
   '민감정보(건강, 가정사, 학대 의심 등)는 서비스에 필요한 만큼만 적어요.',
   '화면 캡처, 개인 메신저·메일·개인 클라우드로 기록을 옮기지 않아요. 내려받기는 목적을 남기고 기관 안에서만 써요.',
-  '실명 보기, 내려받기, AI 전송은 모두 위변조할 수 없는 열람 기록에 남고, 기록은 서비스 제공 목적으로만 써요 (종사자 평가에 쓰지 않음).'
+  '실명 보기, 내려받기, AI 전송은 모두 열람 기록에 남고(고치면 검사로 드러남), 기록은 서비스 제공 목적으로만 써요 (종사자 평가에 쓰지 않음).'
 ];
 const OB = { step: 0, site: 'welfare', agree: [false, false, false, false, false], pin1: '', pin2: '' };
 function showOnboarding() {
@@ -260,11 +281,11 @@ function showOnboarding() {
       <div class="principles">${P.map((p, i) => `<label><input type="checkbox" data-ob-agree="${i}" ${OB.agree[i] ? 'checked' : ''}><span>${esc(p)}</span></label>`).join('')}</div>
       <div class="btns" style="justify-content:space-between"><button class="btn sec" data-ob="prev">이전</button><button class="btn pri" data-ob="next" ${OB.agree.every(Boolean) ? '' : 'disabled'}>모두 확인했어요</button></div>`;
   } else if (st === 3) {
-    const cur = OB.pin1.length < 4 ? OB.pin1 : OB.pin2;
-    body = `<div style="text-align:center">${shiba(OB.pin1.length < 4 ? 'normal' : 'think', 72)}
-      <h2 class="jua">${OB.pin1.length < 4 ? '잠금 PIN 4자리를 정해 주세요' : '한 번 더 눌러 주세요'}</h2>
-      <p style="color:var(--ink3);font-size:13px;margin:4px 0 0">이 PIN으로 데이터를 암호화해요. ${CRYPTO_OK ? '(AES-256)' : '(이 브라우저는 암호화를 지원하지 않아 저장하지 않아요)'}<br>1234, 0000처럼 쉬운 번호는 피해 주세요.</p>
-      <div class="pin-dots" id="pinDots">${[0, 1, 2, 3].map(i => `<i class="${i < cur.length ? 'on' : ''}"></i>`).join('')}</div>
+    const cur = OB.pin1.length < PIN_LEN ? OB.pin1 : OB.pin2;
+    body = `<div style="text-align:center">${shiba(OB.pin1.length < PIN_LEN ? 'normal' : 'think', 72)}
+      <h2 class="jua">${OB.pin1.length < PIN_LEN ? `잠금 PIN ${PIN_LEN}자리를 정해 주세요` : '한 번 더 눌러 주세요'}</h2>
+      <p style="color:var(--ink3);font-size:13px;margin:4px 0 0">이 PIN으로 데이터를 암호화해요. ${CRYPTO_OK ? '(AES-256)' : '(이 브라우저는 암호화를 지원하지 않아 저장하지 않아요)'}<br>생일, 123456, 같은 숫자 반복은 받지 않아요. PIN이 길수록 기기를 잃어버려도 안전해요.</p>
+      <div class="pin-dots" id="pinDots">${dots(PIN_LEN, cur.length)}</div>
       ${pinPad('ob')}
       <div class="btns" style="justify-content:center;margin-top:14px"><button class="btn sec sm" data-ob="prev">이전</button></div></div>`;
   }
@@ -273,18 +294,19 @@ function showOnboarding() {
 function pinPad(kind) {
   return `<div class="pin-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map(k => k === '' ? '<span></span>' : `<button data-pin="${kind}" data-k="${k}" aria-label="${k === '⌫' ? '지우기' : k}">${k}</button>`).join('')}</div>`;
 }
-const WEAK = ['0000', '1111', '1234', '4321', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '1212', '0123'];
+const dots = (n, on) => Array.from({ length: n }, (_, i) => `<i class="${i < on ? 'on' : ''}"></i>`).join('');
 async function obPin(k) {
-  const target = OB.pin1.length < 4 ? 'pin1' : 'pin2';
-  if (k === '⌫') OB[target] = OB[target].slice(0, -1); else if (OB[target].length < 4) OB[target] += k;
-  if (target === 'pin1' && OB.pin1.length === 4 && WEAK.includes(OB.pin1)) { OB.pin1 = ''; showOnboarding(); $('#pinDots').classList.add('shake'); toast('너무 쉬운 번호예요. 다른 번호로 정해 주세요'); return; }
+  const target = OB.pin1.length < PIN_LEN ? 'pin1' : 'pin2';
+  if (k === '⌫') OB[target] = OB[target].slice(0, -1); else if (OB[target].length < PIN_LEN) OB[target] += k;
+  if (target === 'pin1' && OB.pin1.length === PIN_LEN && weakPin(OB.pin1)) { OB.pin1 = ''; showOnboarding(); $('#pinDots').classList.add('shake'); toast('너무 쉬운 번호예요. 다른 번호로 정해 주세요'); return; }
   showOnboarding();
-  if (OB.pin2.length === 4) {
+  if (OB.pin2.length === PIN_LEN) {
     if (OB.pin1 !== OB.pin2) { OB.pin2 = ''; showOnboarding(); $('#pinDots').classList.add('shake'); toast('두 번 누른 PIN이 달라요. 다시 눌러 주세요'); return; }
     await finishOnboarding(OB.pin1);
   }
 }
 async function finishOnboarding(pin) {
+  APP.pinLen = PIN_LEN;
   APP.data = wrapRoot(buildSeed(OB.site), (OB.name || '').trim());
   makeHandover('이전 근무자', true);
   if (CRYPTO_OK) {
@@ -300,27 +322,30 @@ async function finishOnboarding(pin) {
 
 /* ---------- 잠금 ---------- */
 let lockPin = '';
+function storedPinLen() { if (APP.memOnly) return (APP.memPin || '').length || PIN_LEN; try { return JSON.parse(lsGet(STORE_KEY)).pinLen || 4; } catch (e) { return PIN_LEN; } }
 function showLock(msg) {
   const root = $('#gate'); root.className = 'full'; root.classList.remove('hidden');
   const wait = APP.pinWaitUntil > Date.now();
   root.innerHTML = `<div class="ob lockbox">${shiba(msg ? 'sleep' : 'normal', 88)}
     <h2 class="jua" style="margin-top:4px">케어로그가 잠겨 있어요</h2>
     <p style="color:var(--ink3);font-size:13.5px;margin:4px 0 0">${esc(msg || 'PIN 4자리를 눌러 열어 주세요.')}</p>
-    <div class="pin-dots" id="pinDots">${[0, 1, 2, 3].map(i => `<i class="${i < lockPin.length ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="pin-dots" id="pinDots">${dots(storedPinLen(), lockPin.length)}</div>
     ${wait ? `<p style="color:var(--red);font-weight:700">PIN을 5번 틀려서 30초 동안 기다려야 해요.</p>` : pinPad('lock')}
     <button class="btn sec sm" style="margin-top:16px" data-act="forgotPin">PIN을 잊었어요</button></div>`;
   if (wait) setTimeout(() => { if (!APP.data) showLock(msg); }, APP.pinWaitUntil - Date.now() + 50);
 }
 async function lockPinKey(k) {
   if (APP.pinWaitUntil > Date.now()) return;
-  if (k === '⌫') lockPin = lockPin.slice(0, -1); else if (lockPin.length < 4) lockPin += k;
+  const need = storedPinLen();
+  if (k === '⌫') lockPin = lockPin.slice(0, -1); else if (lockPin.length < need) lockPin += k;
   $$('#pinDots i').forEach((d, i) => d.classList.toggle('on', i < lockPin.length));
-  if (lockPin.length < 4) return;
+  if (lockPin.length < need) return;
   const pin = lockPin; lockPin = '';
   try {
     if (APP.memOnly) { if (pin !== APP.memPin) throw new Error('bad'); APP.data = APP._memData; }
-    else { const o = await openData(pin, lsGet(STORE_KEY)); APP.key = o.key; APP.salt = o.salt; APP.data = migrateRoot(o.data); }
+    else { const o = await openData(pin, lsGet(STORE_KEY)); APP.salt = o.salt; APP.data = migrateRoot(o.data); APP.pinLen = o.pinLen; APP.key = o.oldKdf ? await deriveKey(pin, o.salt) : o.key; APP.needPinUpgrade = o.pinLen < PIN_LEN; }
     APP.pinFails = 0; audit('잠금 해제', ''); enterApp(false);
+    if (APP.needPinUpgrade) setTimeout(() => { logiSay(`지금 PIN은 ${APP.pinLen}자리예요. 기기를 잃어버렸을 때를 대비해 ${PIN_LEN}자리로 바꿔 주세요.`, 'alert', '<button class="btn sm pri" data-act="pinChange">지금 바꾸기</button>'); }, 600);
   } catch (e) {
     APP.pinFails++;
     if (APP.pinFails >= 5) { APP.pinWaitUntil = Date.now() + 30000; APP.pinFails = 0; }
@@ -384,6 +409,7 @@ function enterApp(first) {
   $('#gate').classList.add('hidden'); $('#gate').innerHTML = '';
   document.body.classList.toggle('big', !!D().settings.bigText);
   if (!D().docs) D().docs = [];
+  if (!first) Object.values(APP.data.fac).forEach(f => { f.settings.role = 'staff'; }); // 잠금을 풀면 항상 종사자로 시작
   // 보관기간 지난 기록 자동 파기
   const cut = daysAgo(D().settings.retention);
   const before = D().records.length;
@@ -485,7 +511,7 @@ document.addEventListener('copy', e => {
   else t = String(window.getSelection() || '');
   if (!t) return;
   let o = t, hit = false;
-  D().subjects.forEach(s => { [s.name, givenName(s.name)].forEach(n => { if (n.length >= 2 && o.includes(n)) { o = o.split(n).join(maskName(s.name)); hit = true; } }); });
+  D().subjects.forEach(s => { [s.name, givenName(s.name), ...(s.rel || [])].forEach(n => { if (n.length >= 2 && o.includes(n)) { o = o.split(n).join(maskName(s.name)); hit = true; } }); });
   const p = pseudonymize(o, []); if (p.removed.length) { o = p.text; hit = true; }
   if (hit) { e.preventDefault(); e.clipboardData.setData('text/plain', o); toast('복사한 내용에서 이름과 번호를 가렸어요'); audit('복사 보호', '이름·번호 가림'); }
 });
@@ -533,8 +559,10 @@ function switchFacility(id) {
   if (APP.drafts.length && !confirmDrafts()) return;
   const from = facName(D());
   audit('시설 전환', `→ ${facName(root.fac[id])}`);
+  const wasAdmin = isAdmin();
   root.cur = id;
   if (!D().docs) D().docs = [];
+  Object.values(root.fac).forEach(f => { f.settings.role = 'staff'; }); D().settings.role = wasAdmin ? 'admin' : 'staff';
   audit('시설 전환', `${from} → 이 시설`);
   Object.assign(APP, { drafts: [], recText: '', recSubj: null, selSubj: null, unmasked: {}, docType: null, docOut: '', docSubj: 'all', subjCat: '전체', libQ: '' });
   document.body.classList.toggle('big', !!D().settings.bigText);
@@ -604,6 +632,7 @@ VIEWS.today = () => {
       <button class="fac-chip" data-act="facPick" id="facChip">${icon('home', 'style="width:15px;height:15px"')}<b>${esc(facName(D()))}</b><span>${esc(site().name)}</span>${Object.keys(APP.data.fac).length > 1 ? `<em>${Object.keys(APP.data.fac).length}곳</em>` : ''}<span class="sw">시설 바꾸기 ▾</span></button></div>
     <button class="btn pri" id="heroRecord" data-go="record">${icon('mic')}기록하기</button>
   </div>
+  ${isAdmin() && !APP.memOnly && (!APP.data.lastBackup || dayDiff(APP.data.lastBackup, today()) >= 7) ? `<div class="alert-box yellow" style="margin-top:12px"><div><b>백업한 지 ${APP.data.lastBackup ? dayDiff(APP.data.lastBackup, today()) + '일' : '한 번도 안'} 됐어요</b>브라우저 데이터를 지우면 기록이 사라져요. 보안센터에서 암호화 백업을 해 두세요. <button class="btn sm sec" data-go="security" style="margin-left:6px">보안센터로</button></div></div>` : ''}
   <div class="flow">
     ${[['record', '①', '기록', `오늘 ${todayRecs.length}건`], ['record', '②', '확인', `대기 ${c.record}건`], ['handover', '③', '인수인계', `안 읽음 ${c.handover}건`], ['docs', '④', '서류', `서류함 ${(D().docs || []).filter(d => !d.deleted).length}건`]].map(([g, n, t, d], i) => `${i ? '<span class="flow-sep">→</span>' : ''}<button class="flow-step" data-go="${g}"><span class="fn">${n}</span><span><b>${t}</b><small>${d}</small></span></button>`).join('')}
   </div>
@@ -696,7 +725,7 @@ function updatePreview() {
   const p = pseudonymize(txt, D().subjects);
   box.innerHTML = esc(p.text).replace(/(대상자(?:[A-Z]|\d{2,3}))/g, '<mark>$1</mark>').replace(/(\[[^\]]+ 삭제\])/g, '<mark>$1</mark>');
   const urgent = URGENT.some(k => txt.includes(k));
-  $('#removedNote').innerHTML = (p.removed.length ? `<div class="alert-box blue">${icon('shield', 'style="width:18px;height:18px;flex:none"')}<div>${esc(p.removed.join(', '))}를 찾아서 지웠어요. 기록에도 남지 않게 정리돼요.</div></div>` : '')
+  $('#removedNote').innerHTML = (p.removed.length ? `<div class="alert-box blue">${icon('shield', 'style="width:18px;height:18px;flex:none"')}<div>${esc(p.removed.join(', '))}을(를) 찾아서 가렸어요. 별명·학교·드문 병명처럼 누군지 알 수 있는 말이 더 있으면 직접 빼 주세요.</div></div>` : '')
     + (urgent ? `<div class="alert-box red">${icon('bell', 'style="width:18px;height:18px;flex:none"')}<div><b>긴급 표현 감지</b>AI 결과와 상관없이 관리자 확인 표시가 붙어요.</div></div>` : '');
 }
 
@@ -712,6 +741,7 @@ async function organize() {
   const mentioned = D().subjects.filter(sb => raw.includes(sb.name) || raw.includes(givenName(sb.name)) || APP.recSubj === sb.id);
   const noConsent = mentioned.filter(sb => sb.consent !== 'yes');
   if (prov && noConsent.length) { prov = null; audit('AI 전송 차단', `동의 미확인 대상자 ${noConsent.map(x => x.code).join(', ')} → 기기 안 규칙으로 정리`); toast('동의가 확인되지 않은 대상자가 있어 AI로 보내지 않고 기기 안에서 정리했어요'); }
+  if (prov && !(await ensureXfer('AI 정리'))) prov = null;
   if (prov) {
     try {
       audit('AI 전송', `${PROV_NAME[prov]} · 가명 처리된 ${p.text.length}자 (실명 0개${p.removed.length ? ', 삭제: ' + p.removed.join('/') : ''})`);
@@ -891,6 +921,7 @@ function genDoc() {
 }
 async function polishDoc() {
   if (!aiProvider() || !APP.docOut) return;
+  if (!(await ensureXfer('서류 다듬기'))) return;
   syncDoc();
   const subs = D().subjects;
   const masked = pseudonymize(APP.docOut, subs);
@@ -937,7 +968,7 @@ function privacyNotice() {
     ['수집하지 않는 것', '주민등록번호, 계좌번호, 상세 주소, 음성 원본(글자로 바꾼 뒤 바로 버림)'],
     ['이용 목적', '돌봄·상담 서비스 제공, 근무자 간 인수인계, 기관 서류 작성. 종사자 평가·외부 홍보에는 쓰지 않음'],
     ['보관 기간', `${ret}. 지나면 자동 파기, 관리자는 즉시 전체 파기 가능`],
-    ['외부 전송', 'AI·음성 처리 때만, 실명을 코드로 바꾸고 번호·주소를 지운 문장만. 동의 미확인 대상자는 보내지 않음'],
+    ['해외(국외) 전송', `AI·음성 처리 때만, 실명을 코드로 바꾸고 번호·주소를 지운 문장만 해외 서비스(OpenRouter·AI 모델 회사, Anthropic, ElevenLabs)로 전송. 동의 미확인 대상자는 보내지 않음. 지금 상태: ${APP.data.xfer && APP.data.xfer.ok ? '동의함 (' + localTs(APP.data.xfer.at) + ')' : '동의 전 (기기 안에서만 정리)'}`],
     ['안전 조치', 'AES-256 암호화 저장, PIN·자동 잠금, 가린 이름, 열람 기록(위변조 검사), 화면 보호·워터마크, 내려받기 목적 기록'],
     ['정보주체 권리', '본인(보호자)은 기관에 열람·정정·삭제·처리 정지를 요청할 수 있어요'],
     ['유출이 의심되면', '즉시 잠그고, 기관 개인정보 보호책임자에게 보고한 뒤 기관 절차에 따라 신고·통지해요']
@@ -953,27 +984,28 @@ VIEWS.security = () => {
   const expired = D().records.filter(r => r.date < daysAgo(st.retention)).length;
   return `<div class="grid g2">
     <div class="card"><h3>보호 장치 상태</h3>
-      ${item('lock', '저장 암호화', APP.memOnly ? '이 환경은 저장을 막아서, 창을 닫으면 기록이 사라져요.' : 'AES-256-GCM · PIN에서 만든 키(PBKDF2 15만 회) · 이 기기에만 저장', `<span class="chip ${APP.memOnly ? '' : 'safe'}">${APP.memOnly ? '세션만' : '켜짐'}</span>`, APP.memOnly)}
-      ${item('key', 'PIN 잠금 · 자동 잠금', '쉬운 PIN 금지, 5번 틀리면 30초 대기', `<select class="inp" style="width:auto;padding:6px 10px" data-set="lockMin">${[1, 3, 5, 10].map(m => `<option value="${m}" ${st.lockMin == m ? 'selected' : ''}>${m}분</option>`).join('')}</select>`)}
+      ${item('lock', '저장 암호화', APP.memOnly ? '이 환경은 저장을 막아서, 창을 닫으면 기록이 사라져요.' : 'AES-256-GCM · PIN에서 만든 키(PBKDF2 30만 회) · 이 기기에만 저장', `<span class="chip ${APP.memOnly ? '' : 'safe'}">${APP.memOnly ? '세션만' : '켜짐'}</span>`, APP.memOnly)}
+      ${item('key', 'PIN 잠금 · 자동 잠금', '6자리, 쉬운 번호 금지, 5번 틀리면 30초 대기, 관리자 PIN 분리', `<select class="inp" style="width:auto;padding:6px 10px" data-set="lockMin">${[1, 3, 5, 10].map(m => `<option value="${m}" ${st.lockMin == m ? 'selected' : ''}>${m}분</option>`).join('')}</select>`)}
       ${item('shield', 'AI 가명 처리', '실명은 대상자A 같은 코드로, 전화·주민번호·주소는 지운 뒤 전송', '<span class="chip safe">항상 켜짐</span>')}
       ${(() => { const avail = (SRV.on && SRV.ai && SRV.authed) || APP.caps.sample; const p = aiProvider(); return item('spark', 'AI 정리 사용', avail ? `${p ? PROV_NAME[p] : 'AI'}가 분류·요약 (끄면 기기 안 규칙만 사용)` : '이 환경에서는 기기 안 규칙으로 정리해요', `<label class="switch"><input type="checkbox" data-set="ai" ${st.ai && avail ? 'checked' : ''} ${avail ? '' : 'disabled'}><span></span></label>`); })()}
+      ${item('swap', '해외 전송 동의', APP.data.xfer && APP.data.xfer.ok ? `동의함 · ${esc(localTs(APP.data.xfer.at))} · 철회하면 기기 안에서만 정리` : '아직 동의 전 · AI·목소리를 처음 쓸 때 물어봐요', APP.data.xfer && APP.data.xfer.ok ? '<button class="btn sm dng" data-act="xferRevoke">철회</button>' : '<span class="chip">동의 전</span>')}
       ${item('swap', '데이터 흐름', '기기 → 가명 처리 → (서버) → AI·음성. 어디까지 무엇이 가는지 그림으로 확인', `<button class="btn sm sec" data-act="conn">보기</button>`)}
       ${item('eye', '가린 이름', '화면·서류에 김*준 형태로 표시, 실명은 사유를 적고 30초만', '<span class="chip safe">켜짐</span>')}
       ${item('clock', '보관기간', `지난 기록은 자동 파기 (지금 기한 지난 기록 ${expired}건)`, `<select class="inp" style="width:auto;padding:6px 10px" data-set="retention" ${adm ? '' : 'disabled'}>${[[90, '3개월'], [180, '6개월'], [365, '1년'], [1095, '3년']].map(([v, n]) => `<option value="${v}" ${st.retention == v ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}
-      ${!APP.memOnly && ctPeek ? `<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px">실제로 저장된 모습 보기 (암호문)</summary><div class="preview" style="margin-top:8px;font-family:monospace;font-size:11.5px">${esc(ctPeek)}…</div><p class="hint">기기를 잃어버려도 PIN 없이는 읽을 수 없어요.</p></details>` : ''}
+      ${!APP.memOnly && ctPeek ? `<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;font-size:13.5px">실제로 저장된 모습 보기 (암호문)</summary><div class="preview" style="margin-top:8px;font-family:monospace;font-size:11.5px">${esc(ctPeek)}…</div><p class="hint">기기를 잃어버려도 PIN을 모르면 읽을 수 없어요. PIN이 짧으면 오래 걸려도 풀릴 수 있으니 6자리 이상을 쓰세요.</p></details>` : ''}
     </div>
     <div class="card"><h3>역할과 파기</h3>
       ${item('key', 'PIN 바꾸기', '데이터를 새 PIN으로 다시 암호화해요', `<button class="btn sm sec" data-act="pinChange" ${APP.memOnly ? 'disabled' : ''}>바꾸기</button>`)}
-      ${item('dl', '암호화 백업', '이 기기 데이터를 암호문 그대로 파일로 저장 (PIN 없이는 못 열어요)', `<button class="btn sm sec" data-act="backup" ${adm && !APP.memOnly ? '' : 'disabled'}>백업</button><label class="btn sm sec" style="${adm && !APP.memOnly ? '' : 'opacity:.45;pointer-events:none'}">복원<input type="file" accept=".carelog,application/json" data-act-change="restore" hidden></label>`)}
+      ${item('dl', '암호화 백업', '이 기기 데이터를 암호문 그대로 파일로 저장. 열려면 PIN이 필요하니 파일은 기관 안 보안 저장소에만 두세요', `<button class="btn sm sec" data-act="backup" ${adm && !APP.memOnly ? '' : 'disabled'}>백업</button><label class="btn sm sec" style="${adm && !APP.memOnly ? '' : 'opacity:.45;pointer-events:none'}">복원<input type="file" accept=".carelog,application/json" data-act-change="restore" hidden></label>`)}
       ${item('log', '열람 기록 위변조 검사', '모든 기록이 해시 사슬(SHA-256)로 이어져 있어 고치거나 지우면 드러나요', `<button class="btn sm sec" data-act="verifyAudit">검사</button>`)}
-      ${item('eye', '화면 보호·워터마크', '자리를 비우면 화면을 흐리게, 화면에 역할·시각 워터마크', `<span class="chip ${st.privacyScreen ? 'safe' : ''}">${st.privacyScreen ? '켜짐' : '꺼짐'}</span>`)}
+      ${item('eye', '화면 보호·워터마크', '다른 창으로 가면 화면을 가리고, 역할·시각 워터마크를 깔아요 (조심하게 하는 장치)', `<span class="chip ${st.privacyScreen ? 'safe' : ''}">${st.privacyScreen ? '켜짐' : '꺼짐'}</span>`)}
       ${item('users', '지금 역할: ' + (adm ? '관리자' : '종사자'), adm ? '열람 기록 확인, 기준 변경, 파기를 할 수 있어요' : '관리자 기능은 PIN을 다시 입력해야 열려요', `<button class="btn sm sec" data-act="toggleRole">${adm ? '종사자로' : '관리자로'} 전환</button>`)}
       ${item('lock', '지금 잠그기', '자리를 비울 때 눌러 주세요 (단축키 L)', `<button class="btn sm sec" data-act="lock">잠그기</button>`)}
       ${item('trash', '전체 파기', '이 기기의 케어로그 데이터를 모두 지워요. 되돌릴 수 없어요.', `<button class="btn sm dng" data-act="wipe" ${adm ? '' : 'disabled'}>파기</button>`, true)}
     </div></div>
     ${privacyNotice()}
     <div class="card" style="margin-top:16px"><div style="display:flex;align-items:center;gap:8px"><h3 style="flex:1">열람 기록</h3>${adm ? `<button class="btn sm sec" data-act="dlAudit">${icon('dl')}내려받기</button>` : ''}</div>
-      <p class="hint">실명 보기, AI 전송, 내려받기, 잠금 해제가 모두 남아요. 지울 수 없어요.</p>
+      <p class="hint">실명 보기, AI 전송, 내려받기, 잠금 해제가 모두 남아요. 기록 하나를 고치거나 빼면 위변조 검사에서 드러나요. 다만 이 기기 안에만 있어서, PIN을 아는 사람이 전체를 새로 만드는 것까지는 막지 못해요 (서버 버전에서 보완 예정).</p>
       ${adm ? `<div style="overflow:auto;max-height:380px;margin-top:8px"><table class="log"><thead><tr><th>시각</th><th>역할</th><th>행동</th><th>내용</th></tr></thead><tbody>${D().audit.slice(0, 80).map(a => `<tr><td style="white-space:nowrap">${esc(localTs(a.t))}</td><td>${esc(a.who)}</td><td><b>${esc(a.action)}</b></td><td>${esc(a.detail)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="alert-box blue" style="margin-top:8px"><div>열람 기록 전체는 관리자만 볼 수 있어요. 지금까지 ${D().audit.length}건이 쌓였어요.</div></div>`}
     </div>`;
 };
@@ -985,7 +1017,7 @@ VIEWS.settings = () => {
     ${sw('bigText', '큰 글씨', '글씨와 버튼을 키워요')}
     ${sw('logi', '보리 보이기', '안내하는 시바견을 화면에 띄워요')}
     ${sw('privacyScreen', '화면 보호', '다른 창으로 가거나 자리를 비우면 화면을 흐리게 가려요')}
-    ${sw('watermark', '화면 워터마크', '역할·시각을 옅게 깔아 화면 캡처 유출을 막아요')}
+    ${sw('watermark', '화면 워터마크', '역할·시각을 옅게 깔아, 화면을 찍어 돌리는 일을 조심하게 해요 (완전히 막지는 못해요)')}
     <div class="field" style="margin-top:12px"><label>기관 이름 (서류·안내문에 표시)</label><input class="inp" data-set-s="orgName" maxlength="40" placeholder="예) 행복종합사회복지관" value="${esc(st.orgName || '')}"></div>
     ${sw('logiVoice', '보리 목소리', voiceProvider() ? `${PROV_NAME[voiceProvider()]} 목소리로 안내를 읽어요` : '이 환경에서는 소리를 쓸 수 없어요')}
     <div class="btns" style="margin-top:14px"><button class="btn sec" data-act="tourStart">${icon('help')}둘러보기 다시 하기</button></div></div>
@@ -1063,6 +1095,7 @@ const ACT = {
   libRestore: el => { const d = D().docs.find(x => x.id === el.dataset.id); d.deleted = false; audit('서류 되살림', d.title); persist(); render(); },
   libPurge: el => { const d = D().docs.find(x => x.id === el.dataset.id); const m = modal(`<h3 style="color:var(--red)">영구 삭제</h3><p style="font-size:14px">"${esc(d.title)}"을(를) 영구 삭제할까요? 되돌릴 수 없어요.</p><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn dng" id="pgOk">영구 삭제</button></div>`); $('#pgOk', m.el).onclick = () => { D().docs = D().docs.filter(x => x.id !== d.id); audit('서류 영구 삭제', d.title); persist(); m.close(); render(); }; },
   conn: () => connModal(),
+  xferRevoke: () => { APP.data.xfer = { ok: false, at: new Date().toISOString() }; audit('해외 전송 동의 철회', ''); persist(); render(); toast('철회했어요. 이제 이 기기 안에서만 정리해요'); },
   facPick: () => facModal(),
   quick: el => { const t = $('#recText'); const q = el.dataset.q; t.value = (t.value.trim() ? t.value.trim() + ', ' : '') + q; APP.recText = t.value; updatePreview(); t.focus(); },
   subjEdit: el => {
@@ -1072,30 +1105,33 @@ const ACT = {
       <p class="hint">필요한 최소 정보만 받아요. 주민번호·주소·연락처는 넣지 않아요.</p>
       <div class="field"><label>이름</label><input class="inp" id="sbN" maxlength="20" value="${s && (isUnmasked(s.id) || isAdmin()) ? esc(s.name) : ''}" placeholder="${s ? esc(dispName(s)) + ' (바꿀 때만 입력)' : '예) 홍길동'}"></div>
       <div class="field"><label>구분 (선택)</label><input class="inp" id="sbT" maxlength="20" value="${s ? esc(s.tag) : ''}" placeholder="예) 초4, 302호, 독거 어르신"></div>
+      <div class="field"><label>관련인 이름 (선택)</label><input class="inp" id="sbR" maxlength="60" value="${s && (isUnmasked(s.id) || isAdmin()) ? esc((s.rel || []).join(', ')) : ''}" placeholder="보호자·가족 이름을 쉼표로 (예: 김영희, 김철수)"><span class="hint">기록에 이 이름이 나오면 AI로 보내기 전에 "대상자A의 관련인"으로 바꿔요.</span></div>
       <div class="field"><label>개인정보 수집·이용 동의</label><select class="inp" id="sbC">${Object.entries(CONSENT).map(([k, v]) => `<option value="${k}" ${(s ? s.consent : 'unknown') === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select><span class="hint">동의 확인 전에는 이 대상자 기록을 AI로 보내지 않아요. 서면 동의서는 기관에 따로 보관해요.</span></div>
       <div class="btns" style="justify-content:space-between">${s && isAdmin() ? '<button class="btn dng" id="sbDel">대상자와 기록 파기</button>' : '<span></span>'}<span class="btns"><button class="btn sec" data-close>취소</button><button class="btn pri" id="sbOk">저장</button></span></div>`);
     $('#sbOk', m.el).onclick = () => {
       const n = $('#sbN', m.el).value.trim(), tg = $('#sbT', m.el).value.trim(), c = $('#sbC', m.el).value;
+      const relRaw = $('#sbR', m.el).value.trim(), rel = relRaw ? relRaw.split(/[,，\s]+/).map(x => x.trim()).filter(x => x.length >= 2).slice(0, 6) : null;
       if (/\d{6}\s*-?\s*\d{7}|01\d-?\d{3,4}-?\d{4}/.test(n + tg)) { toast('번호처럼 보이는 정보는 넣을 수 없어요'); return; }
-      if (s) { if (n) s.name = n; s.tag = tg; if (s.consent !== c) { s.consent = c; s.consentAt = c === 'yes' ? today() : ''; } audit('대상자 수정', `${s.code} · ${CONSENT[c][0]}`); }
-      else { if (!n) { toast('이름을 넣어 주세요'); return; } const i = D().nextSubj ?? D().subjects.length; D().nextSubj = i + 1; const ns = { id: 's' + uid(), code: codeFor(i), name: n, tag: tg, color: COLORS[i % COLORS.length], consent: c, consentAt: c === 'yes' ? today() : '' }; D().subjects.push(ns); audit('대상자 등록', `${ns.code} · ${CONSENT[c][0]}`); APP.selSubj = ns.id; }
+      if (s) { if (n) s.name = n; s.tag = tg; if (rel || isUnmasked(s.id) || isAdmin()) s.rel = rel || []; if (s.consent !== c) { s.consent = c; s.consentAt = c === 'yes' ? today() : ''; } audit('대상자 수정', `${s.code} · ${CONSENT[c][0]}`); }
+      else { if (!n) { toast('이름을 넣어 주세요'); return; } const i = D().nextSubj ?? D().subjects.length; D().nextSubj = i + 1; const ns = { id: 's' + uid(), code: codeFor(i), name: n, tag: tg, rel: rel || [], color: COLORS[i % COLORS.length], consent: c, consentAt: c === 'yes' ? today() : '' }; D().subjects.push(ns); audit('대상자 등록', `${ns.code} · ${CONSENT[c][0]}`); APP.selSubj = ns.id; }
       persist(); m.close(); render();
     };
     const del = $('#sbDel', m.el); if (del) del.onclick = () => { const k = D().records.filter(r => r.subjectId === s.id).length; D().records = D().records.filter(r => r.subjectId !== s.id); D().subjects = D().subjects.filter(x => x.id !== s.id); audit('대상자 파기', `${s.code} · 기록 ${k}건 함께 파기`); APP.selSubj = null; persist(); m.close(); render(); toast(`대상자와 기록 ${k}건을 파기했어요`); };
   },
   pinChange: () => {
-    const m = modal(`<h3>PIN 바꾸기</h3><div class="field"><label>지금 PIN</label><input class="inp" id="p0" type="password" inputmode="numeric" maxlength="4"></div><div class="field"><label>새 PIN</label><input class="inp" id="p1" type="password" inputmode="numeric" maxlength="4"></div><div class="field"><label>새 PIN 한 번 더</label><input class="inp" id="p2" type="password" inputmode="numeric" maxlength="4"></div><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn pri" id="pOk">바꾸기</button></div>`);
+    const m = modal(`<h3>PIN 바꾸기</h3><div class="field"><label>지금 PIN</label><input class="inp" id="p0" type="password" inputmode="numeric" maxlength="8"></div><div class="field"><label>새 PIN</label><input class="inp" id="p1" type="password" inputmode="numeric" maxlength="${PIN_LEN}" placeholder="숫자 ${PIN_LEN}자리"></div><div class="field"><label>새 PIN 한 번 더</label><input class="inp" id="p2" type="password" inputmode="numeric" maxlength="${PIN_LEN}"></div><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn pri" id="pOk">바꾸기</button></div>`);
     $('#pOk', m.el).onclick = async () => {
       const a = $('#p0', m.el).value, b = $('#p1', m.el).value, c = $('#p2', m.el).value;
       try { await openData(a, lsGet(STORE_KEY)); } catch (e) { toast('지금 PIN이 맞지 않아요'); audit('PIN 변경 실패', ''); return; }
-      if (!/^\d{4}$/.test(b) || b !== c) { toast('새 PIN 4자리를 똑같이 두 번 넣어 주세요'); return; }
-      if (WEAK.includes(b)) { toast('너무 쉬운 PIN이에요'); return; }
-      APP.salt = crypto.getRandomValues(new Uint8Array(16)); APP.key = await deriveKey(b, APP.salt);
+      if (!new RegExp(`^\\d{${PIN_LEN}}$`).test(b) || b !== c) { toast(`새 PIN ${PIN_LEN}자리를 똑같이 두 번 넣어 주세요`); return; }
+      if (weakPin(b)) { toast('너무 쉬운 PIN이에요'); return; }
+      if (APP.data.admin && await pinHash(b, APP.data.admin.salt) === APP.data.admin.hash) { toast('관리자 PIN과 다른 번호로 정해 주세요'); return; }
+      APP.salt = crypto.getRandomValues(new Uint8Array(16)); APP.key = await deriveKey(b, APP.salt); APP.pinLen = PIN_LEN; APP.needPinUpgrade = false;
       audit('PIN 변경', '새 키로 다시 암호화'); persist(); m.close(); toast('PIN을 바꿨어요');
     };
   },
-  backup: () => { const raw = lsGet(STORE_KEY); if (!raw) return; audit('암호화 백업', '암호문 그대로 저장'); saveFile(`케어로그_암호화백업_${today()}.carelog`, raw); },
-  verifyAudit: async () => { const r = await verifyAudit(); if (r.ok) { modal(`<h3>${icon('check', 'style="width:20px;height:20px;color:var(--green);vertical-align:-4px"')} 위변조 없음</h3><p style="font-size:14px">열람 기록 ${r.n}건이 처음부터 끝까지 해시 사슬로 이어져 있어요. 누군가 기록을 고치거나 지웠다면 여기서 드러나요.</p><div class="btns" style="justify-content:flex-end"><button class="btn pri" data-close>확인</button></div>`); audit('열람 기록 검사', `정상 ${r.n}건`); } else { modal(`<h3 style="color:var(--red)">위변조 의심</h3><p style="font-size:14px">${esc(localTs(r.at.t))} "${esc(r.at.action)}" 기록에서 사슬이 끊겼어요. 기관 개인정보 보호책임자에게 바로 알려 주세요.</p><div class="btns" style="justify-content:flex-end"><button class="btn pri" data-close>확인</button></div>`); } },
+  backup: () => { const raw = lsGet(STORE_KEY); if (!raw) return; APP.data.lastBackup = today(); persist(); audit('암호화 백업', '암호문 그대로 저장'); saveFile(`케어로그_암호화백업_${today()}.carelog`, raw); },
+  verifyAudit: async () => { const r = await verifyAudit(); if (r.ok) { modal(`<h3>${icon('check', 'style="width:20px;height:20px;color:var(--green);vertical-align:-4px"')} 위변조 없음</h3><p style="font-size:14px">열람 기록 ${r.n}건이 처음부터 끝까지 해시 사슬로 이어져 있어요. 기록 하나를 고치거나 빼면 여기서 드러나요. (PIN을 아는 사람이 전체를 새로 만드는 경우는 서버 기록과 대조해야 알 수 있어요)</p><div class="btns" style="justify-content:flex-end"><button class="btn pri" data-close>확인</button></div>`); audit('열람 기록 검사', `정상 ${r.n}건`); } else { modal(`<h3 style="color:var(--red)">위변조 의심</h3><p style="font-size:14px">${esc(localTs(r.at.t))} "${esc(r.at.action)}" 기록에서 사슬이 끊겼어요. 기관 개인정보 보호책임자에게 바로 알려 주세요.</p><div class="btns" style="justify-content:flex-end"><button class="btn pri" data-close>확인</button></div>`); } },
   breach: () => { const m = modal(`<h3 style="color:var(--red)">유출이 의심될 때</h3><ol style="font-size:14px;line-height:1.9;padding-left:18px"><li><b>지금 바로 잠가요.</b> (아래 버튼)</li><li>기관 <b>개인정보 보호책임자</b>에게 언제, 무엇이, 어디로 나갔는지 알려요.</li><li>내려받은 파일·복사본이 있으면 위치를 확인해 지워요.</li><li>기관 절차와 관련 법령에 따라 정보주체 통지와 신고 여부를 정해요.</li><li>보안센터의 열람 기록을 내려받아 함께 전달해요.</li></ol><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>닫기</button><button class="btn dng" id="brLock">지금 잠그기</button></div>`); audit('유출 의심 안내 열람', ''); $('#brLock', m.el).onclick = () => { m.close(); lockNow('유출 의심으로 잠금'); }; },
   gateSkip: () => { SRV.authed = false; startLocal(); },
   polishDoc: () => polishDoc(),
@@ -1107,8 +1143,36 @@ const ACT = {
     $('#ackOk', m.el).onclick = () => { D().acks[id] = { at: `${kDate(today())} ${nowHM()}`, note: $('#ackN', m.el).value.trim() }; audit('주의 신호 확인', id.split(':')[0]); persist(); m.close(); render(); logiSay('확인해 주셔서 고마워요!', 'happy'); }; },
   toggleRole: () => {
     if (isAdmin()) { D().settings.role = 'staff'; audit('역할 전환', '종사자'); persist(); render(); return; }
-    const m = modal(`<h3>관리자로 전환</h3><p class="hint">PIN을 다시 입력해 주세요.</p><div class="field"><input class="inp" id="rp" type="password" inputmode="numeric" maxlength="4" placeholder="PIN 4자리"></div><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn pri" id="rpOk">전환</button></div>`);
-    const ok = async () => { const pin = $('#rp', m.el).value; let good = false; try { if (APP.memOnly) good = pin === APP.memPin; else { await openData(pin, lsGet(STORE_KEY)); good = true; } } catch (e) { } if (!good) { $('#rp', m.el).classList.add('shake'); audit('관리자 전환 실패', 'PIN 불일치'); return; } D().settings.role = 'admin'; audit('역할 전환', '관리자'); persist(); m.close(); render(); };
+    const root = APP.data;
+    if (!root.admin) {
+      const m = modal(`<h3>관리자 PIN 만들기</h3><p class="hint">관리자 기능(파기, 실명 내보내기, 열람 기록 확인)은 <b>잠금 PIN과 다른</b> 관리자 PIN으로만 열려요. 시설장이나 책임자만 알고 있어야 해요.</p>
+        <div class="field"><label>잠금 PIN (본인 확인)</label><input class="inp" id="ap0" type="password" inputmode="numeric" maxlength="8"></div>
+        <div class="field"><label>새 관리자 PIN (${PIN_LEN}자리)</label><input class="inp" id="ap1" type="password" inputmode="numeric" maxlength="${PIN_LEN}"></div>
+        <div class="field"><label>한 번 더</label><input class="inp" id="ap2" type="password" inputmode="numeric" maxlength="${PIN_LEN}"></div>
+        <div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn pri" id="apOk">만들고 전환</button></div>`);
+      $('#apOk', m.el).onclick = async () => {
+        const a0 = $('#ap0', m.el).value, a1 = $('#ap1', m.el).value, a2 = $('#ap2', m.el).value;
+        let good = false; try { if (APP.memOnly) good = a0 === APP.memPin; else { await openData(a0, lsGet(STORE_KEY)); good = true; } } catch (e) { }
+        if (!good) { toast('잠금 PIN이 맞지 않아요'); audit('관리자 PIN 생성 실패', '잠금 PIN 불일치'); return; }
+        if (!new RegExp(`^\\d{${PIN_LEN}}$`).test(a1) || a1 !== a2) { toast(`관리자 PIN ${PIN_LEN}자리를 똑같이 두 번 넣어 주세요`); return; }
+        if (weakPin(a1) || a1 === a0) { toast('잠금 PIN과 다르고 쉽지 않은 번호로 정해 주세요'); return; }
+        const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+        root.admin = { salt, hash: await pinHash(a1, salt), at: new Date().toISOString() };
+        D().settings.role = 'admin'; audit('관리자 PIN 생성', '잠금 PIN과 분리'); audit('역할 전환', '관리자'); persist(); m.close(); render();
+      };
+      return;
+    }
+    if ((APP.adminWait || 0) > Date.now()) { toast('관리자 PIN을 여러 번 틀려서 잠시 기다려야 해요'); return; }
+    const m = modal(`<h3>관리자로 전환</h3><p class="hint">관리자 PIN을 넣어 주세요. (잠금 PIN과 달라요)</p><div class="field"><input class="inp" id="rp" type="password" inputmode="numeric" maxlength="${PIN_LEN}" placeholder="관리자 PIN ${PIN_LEN}자리"></div><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn pri" id="rpOk">전환</button></div>`);
+    const ok = async () => {
+      const pin = $('#rp', m.el).value;
+      if (await pinHash(pin, root.admin.salt) !== root.admin.hash) {
+        APP.adminFails = (APP.adminFails || 0) + 1; $('#rp', m.el).classList.add('shake'); audit('관리자 전환 실패', `관리자 PIN 불일치 (${APP.adminFails}/5)`);
+        if (APP.adminFails >= 5) { APP.adminFails = 0; APP.adminWait = Date.now() + 60000; m.close(); toast('관리자 PIN을 5번 틀려서 1분 동안 막았어요'); }
+        return;
+      }
+      APP.adminFails = 0; D().settings.role = 'admin'; audit('역할 전환', '관리자'); persist(); m.close(); render();
+    };
     $('#rpOk', m.el).onclick = ok; $('#rp', m.el).onkeydown = e => { if (e.key === 'Enter') ok(); };
   },
   wipe: () => { const m = modal(`<h3 style="color:var(--red)">전체 파기</h3><p style="font-size:14px">이 기기의 케어로그 기록, 인수인계, 열람 기록이 <b>모두 지워지고 되돌릴 수 없어요</b>. 계속하려면 아래에 <b>파기</b>라고 적어 주세요.</p><div class="field"><input class="inp" id="wp" placeholder="파기"></div><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn dng" id="wpOk">모두 지우기</button></div>`);

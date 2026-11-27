@@ -1,0 +1,37 @@
+name: 케어로그 테스트
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 빌드 결과가 소스와 같은지 확인
+        run: |
+          python3 src/build.py
+          git diff --exit-code -- index.html server/public/index.html || (echo "src/build.py를 실행한 뒤 다시 올려 주세요" && exit 1)
+      - name: Playwright 설치
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: 서버를 모의 모드로 실행
+        run: |
+          PORT=3456 MOCK=1 ACCESS_CODE=test1234 node server/server.js &
+          sleep 2
+      - name: 종단 테스트 (개인정보 보호 항목 포함)
+        run: node tests/e2e.test.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: tests/shots/
