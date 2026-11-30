@@ -11,10 +11,26 @@ AI 정리는 **OpenRouter**, 로기 목소리는 **ElevenLabs**로 동작합니�
 | 접속 코드 | `ACCESS_CODE`가 맞아야 AI·음성 API가 열려요. 접속 주소마다 10분에 8번, 서버 전체로 10분에 60번까지만 시도할 수 있어요. 주소는 Railway 프록시가 붙인 값만 믿어요(`TRUST_PROXY`). |
 | 기록 저장 | 서버는 아무것도 저장하지 않아요. 기록은 각 기기에 PIN으로 암호화(AES-256)돼 있어요. |
 | 가명 처리 | 화면에서 실명을 "대상자A"로 바꾸고, 서버가 전화·주민번호·이메일·주소를 한 번 더 지워요. |
-| AI 제공자 | OpenRouter 요청에 `provider.data_collection: "deny"`를 넣어, 데이터를 수집하는 제공자는 쓰지 않아요. |
+| AI 제공자 | 운영 모드(`AI_MODE=secure`)는 `provider.data_collection: "deny"`로 데이터를 수집하는 제공자를 빼요. 무료 시연 모드(`demo`)는 가상 데이터 전용이에요. |
 | 음성 | 개인정보 패턴이 들어 있는 문장은 서버가 읽지 않고 거절해요. 이름은 가린 채로 읽어요. |
 | 로그 | 요청 내용은 로그에 남기지 않아요. 경로와 오류 코드만 남겨요. |
 | 보안 헤더 | CSP, X-Frame-Options, HSTS, nosniff 적용. 쿠키는 HttpOnly·Secure·SameSite=Strict. |
+
+## 돈 안 들이고 시연하기 (무료 시연 모드)
+
+| 서비스 | 무료 범위 | 설정 |
+| --- | --- | --- |
+| Railway | Free 요금제: 월 $0, 카드 없이 가입, 매달 $1 크레딧 (안 쓰면 잠들고 접속하면 깨어남) | 아래 순서대로 배포 |
+| OpenRouter | 이름이 `:free`로 끝나는 모델은 0원 (하루 요청 수 제한) | 충전하지 않아도 됨. `AI_MODE=demo` |
+| ElevenLabs | Free 요금제: 월 1만 크레딧 | `eleven_flash_v2_5`가 기본이라 크레딧을 아껴 씀 |
+
+**무료 시연 모드의 약속**
+
+- 무료 AI 모델 회사는 보낸 문장을 기록하거나 학습에 쓸 수 있어요. 그래서 **가상 데이터만** 넣어야 해요.
+- 앱 화면 위에 "무료 시연 모드"가 표시되고, 해외 전송 동의 창에 빨간 경고가 떠요.
+- 직접 만든 빈 시설(실제 데이터를 넣을 수 있는 시설)에서는 AI를 쓰지 않고 기기 안 규칙으로만 정리해요.
+- 무료 모델이 붐비면 다음 무료 모델로 넘어가고, 그래도 막히면 기기 안 규칙으로 정리해요.
+- 실제 기관 기록을 다룰 때는 `AI_MODE=secure`와 유료 모델로 바꿔요.
 
 ## Railway에 올리는 법
 
@@ -23,7 +39,8 @@ AI 정리는 **OpenRouter**, 로기 목소리는 **ElevenLabs**로 동작합니�
    - `ACCESS_CODE`: 기관에서 쓸 접속 코드 (추측하기 어렵게)
    - `SESSION_SECRET`: 아무렇게나 긴 문자열 (예: 비밀번호 생성기로 40자)
    - `OPENROUTER_API_KEY`: OpenRouter 키
-   - `OPENROUTER_MODEL`: OpenRouter 모델 이름 (OpenRouter 모델 목록에서 확인)
+   - `AI_MODE`: 무료로 시연하면 `demo`, 실제 운영이면 `secure`
+   - `OPENROUTER_MODEL`: 비워 두면 모드에 맞는 기본값 (demo는 무료 모델 3개를 차례로 시도)
    - `ELEVENLABS_API_KEY`: ElevenLabs 키
    - `ELEVENLABS_VOICE_ID`: 로기로 쓸 목소리 ID (ElevenLabs Voices에서 복사)
 3. Railway가 `npm start`로 자동 실행합니다. 따로 설치할 패키지가 없어요 (Node 18 이상).

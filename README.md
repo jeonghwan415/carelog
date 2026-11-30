@@ -11,7 +11,7 @@
 | --- | --- |
 | **https://jeonghwan415.github.io/carelog/** | 설치 없이 바로 쓰는 정적 버전. AI는 기기 안 규칙으로 정리해요. |
 | Claude 앱 버전 (소유자 공유 링크) | Claude 받아쓰기·AI 정리·목소리가 켜지는 버전 |
-| Railway 서버 버전 (`server/` 배포 후) | OpenRouter AI 정리 + ElevenLabs 목소리 + 접속 코드 |
+| Railway 서버 버전 (`server/` 배포 후) | OpenRouter AI 정리 + ElevenLabs 목소리 + 접속 코드. `AI_MODE=demo`면 무료 모델로 0원 시연 |
 
 > 모든 이름과 기록은 **가상 데이터**예요. 실제 이용자 정보는 넣지 마세요.
 

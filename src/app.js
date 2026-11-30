@@ -24,7 +24,8 @@ async function checkServer() {
 function aiProvider() {
   if (!D() || !D().settings.ai) return null;
   const pref = D().settings.aiPref || 'auto';
-  if ((pref === 'auto' || pref === 'openrouter') && SRV.on && SRV.ai && SRV.authed) return 'openrouter';
+  const demoBlocked = SRV.ai && SRV.ai.mode === 'demo' && D().demo === false; // 무료 시연 모드는 가상 데이터 시설에서만
+  if ((pref === 'auto' || pref === 'openrouter') && SRV.on && SRV.ai && SRV.authed && !demoBlocked) return 'openrouter';
   if ((pref === 'auto' || pref === 'claude') && APP.caps.sample) return 'claude';
   return null;
 }
@@ -59,6 +60,7 @@ function ensureXfer(kind) {
         <tr><td>Anthropic (Claude)</td><td>AI 정리·목소리 (Claude 앱 버전)</td><td>가명 처리된 기록 문장</td></tr>
         <tr><td>ElevenLabs</td><td>보리 목소리 (서버 버전)</td><td>안내 문장, 이름을 가린 인수인계</td></tr></tbody></table>
       <div class="alert-box yellow"><div>가명 처리를 해도 건강·가정사 같은 내용은 그대로 가요. 실제 이용자 기록에 쓰려면 기관이 <b>국외 이전 사항(받는 곳·나라·목적·보관 기간)</b>을 알리고 동의를 받아야 해요. 거부하면 모든 정리를 이 기기 안에서만 해요.</div></div>
+      ${SRV.ai && SRV.ai.mode === 'demo' ? '<div class="alert-box red"><div><b>지금은 무료 시연 모드예요</b>무료 AI 모델 회사는 보낸 문장을 기록하거나 학습에 쓸 수 있어요. 가상 데이터만 넣어 주세요. 실제 기록은 운영 모드(학습 금지 유료 모델)에서만 써야 해요.</div></div>' : ''}
       <label style="display:flex;gap:8px;align-items:flex-start;font-size:13.5px;margin:10px 0"><input type="checkbox" id="xfOk" style="margin-top:3px;accent-color:var(--shiba)"><span>위 내용을 확인했고, 기관 절차에 따라 이용자(보호자)에게 알리고 동의를 받았거나 가상 데이터로만 쓰고 있어요.</span></label>
       <div class="btns" style="justify-content:flex-end"><button class="btn sec" id="xfNo">보내지 않을래요</button><button class="btn pri" id="xfYes" disabled>동의하고 사용</button></div>`);
     let done = false; const fin = v => { if (done) return; done = true; m.close(); resolve(v); };
@@ -446,6 +448,7 @@ function render() {
     <div class="main">
       <header class="top"><h1 class="jua">${title}</h1><span class="grow"></span>
         <span class="chip demo hide-m">가상 데이터</span>
+        ${SRV.ai && SRV.ai.mode === 'demo' ? '<span class="chip hide-m" style="background:var(--blue-l);color:var(--blue);border-color:#C6D8F3" title="무료 AI 모델 사용 중. 가상 데이터만 넣어 주세요">무료 시연 모드</span>' : ''}
         <span class="chip role hide-m">${isAdmin() ? '관리자' : '종사자'}</span>
         ${statusDots()}
         <button class="icon-btn" data-go="settings" aria-label="설정">${icon('gear')}</button>
@@ -571,6 +574,37 @@ function switchFacility(id) {
 }
 function confirmDrafts() { toast(`저장하지 않은 정리 기록 ${APP.drafts.length}건이 있어요. 먼저 저장하거나 버려 주세요`); go('record'); return false; }
 
+/* ---------- 연결 점검 (AI·목소리·받아쓰기가 실제로 되는지 한 번에 확인) ---------- */
+async function selfTest() {
+  const rows = [];
+  const add = (name, ok, note) => rows.push({ name, ok, note });
+  const show = done => {
+    const html = `<h3>${done ? '연결 점검 결과' : '점검하는 중…'}</h3><p class="hint">시험에는 실제 이름이 없는 문장("대상자A가 점심을 잘 먹음")만 써요.</p>
+      <table class="log" style="margin-top:8px"><tbody>${rows.map(r => `<tr><td style="width:24px;font-weight:800;color:${r.ok === true ? 'var(--green)' : r.ok === false ? 'var(--red)' : 'var(--ink3)'}">${r.ok === true ? '✓' : r.ok === false ? '✕' : '–'}</td><td style="font-weight:700;white-space:nowrap">${esc(r.name)}</td><td>${esc(r.note)}</td></tr>`).join('')}</tbody></table>
+      ${done ? `<p class="hint" style="margin-top:10px">✕나 – 가 있으면 이 화면을 캡처해서 알려 주세요.</p><div class="btns" style="justify-content:flex-end"><button class="btn pri" data-close>닫기</button></div>` : ''}`;
+    let ov = $('#stModal'); if (!ov) { const m = modal(''); m.el.id = 'stModal'; ov = m.el; }
+    $('.modal', ov).innerHTML = html; $$('[data-close]', ov).forEach(b => b.onclick = () => ov.remove());
+  };
+  show(false);
+  add('암호화 저장', !APP.memOnly && CRYPTO_OK, APP.memOnly ? '이 환경은 저장을 막아 세션에만 보관' : 'AES-256 · ' + (APP.pinLen || PIN_LEN) + '자리 PIN'); show(false);
+  add('케어로그 서버', SRV.on ? SRV.authed : null, SRV.on ? (SRV.authed ? `연결됨 · ${SRV.ai ? (SRV.ai.mode === 'demo' ? '무료 시연 모드' : '운영 모드') : 'AI 키 없음'}` : '접속 코드 필요') : '서버 없이 실행 중 (Claude 앱·GitHub 사이트)'); show(false);
+  add('받아쓰기', APP.caps.dictation ? true : null, APP.caps.dictation ? '사용 가능 · 기록하기의 마이크로 확인하세요' : 'Chrome이나 Claude 데스크톱 앱에서 켜져요'); show(false);
+  const ap = aiProvider();
+  if (!ap) add('AI 정리', null, D().settings.ai ? '쓸 수 있는 AI가 없어 기기 안 규칙으로 정리해요' : 'AI 정리가 꺼져 있어요 (보안센터)');
+  else if (!(await ensureXfer('연결 점검'))) add('AI 정리', null, '해외 전송에 동의하지 않아 건너뜀');
+  else {
+    const t0 = Date.now();
+    try { const r = await aiAsk('organize', '다음 문장을 한 줄로 요약해. 문장: 대상자A가 점심을 잘 먹음'); add('AI 정리', !!(r.text || '').trim(), `${r.provider} · ${((Date.now() - t0) / 1000).toFixed(1)}초 · "${(r.text || '').trim().slice(0, 40)}"`); audit('연결 점검', `AI ${r.provider} 정상`); }
+    catch (e) { add('AI 정리', false, e && e.code === 'http_429' ? '무료 모델이 붐벼요. 잠시 뒤 다시 해 보세요' : '실패: ' + ((e && (e.code || e.message)) || '알 수 없음')); }
+  }
+  show(false);
+  const vp = voiceProvider();
+  if (!vp) add('보리 목소리', null, '쓸 수 있는 목소리가 없어요 (화면 글자로 안내)');
+  else { try { await voiceSpeak('안녕하세요, 보리예요. 목소리 점검 중이에요.'); add('보리 목소리', true, `${PROV_NAME[vp]} · 소리가 들렸으면 정상이에요`); } catch (e) { add('보리 목소리', false, '재생 실패'); } }
+  add('내려받기', APP.caps.downloads ? true : null, APP.caps.downloads ? '사용 가능' : '이 환경에서는 복사로 대신해요');
+  show(true);
+}
+
 /* ---------- 연결 상태 ---------- */
 function statusDots() {
   const ai = aiProvider(), v = voiceProvider();
@@ -597,7 +631,7 @@ function connModal() {
       ${box('선생님 기기', `기록은 PIN으로 암호화해 이 기기에만 저장 (${APP.memOnly ? '지금은 세션에만' : 'AES-256'})`, true)}
       ${arrow('보내기 전에 실명 → 대상자A, 전화·주민번호·주소 삭제')}
       ${SRV.on ? box('케어로그 서버', '접속 코드로 잠김 · 개인정보 패턴 한 번 더 삭제 · 아무것도 저장하지 않음 · API 키 보관', SRV.authed) + arrow('가명 처리된 문장만 전달') : ''}
-      ${box('AI 정리: ' + (ai ? PROV_NAME[ai] : '사용 안 함'), ai === 'openrouter' ? `모델 ${esc((SRV.ai || {}).model || '')} · 학습에 쓰는 제공자는 제외(data_collection: deny)` : ai === 'claude' ? 'Claude 아티팩트 기능으로 정리' : '기기 안 규칙 분류기만 사용 (밖으로 나가지 않음)', !!ai)}
+      ${box('AI 정리: ' + (ai ? PROV_NAME[ai] : '사용 안 함'), ai === 'openrouter' ? (SRV.ai.mode === 'demo' ? `무료 시연 모드 · 모델 ${esc(SRV.ai.model || '')} · 무료 제공사는 입력을 기록·학습할 수 있어 가상 데이터 전용` : `운영 모드 · 모델 ${esc(SRV.ai.model || '')} · 학습에 쓰는 제공자는 제외(data_collection: deny)`) : ai === 'claude' ? 'Claude 아티팩트 기능으로 정리' : '기기 안 규칙 분류기만 사용 (밖으로 나가지 않음)', !!ai)}
       ${box('목소리: ' + (v ? PROV_NAME[v] : '사용 안 함'), v === 'elevenlabs' ? '안내 문장과 이름을 가린 인수인계만 읽음 · 개인정보 패턴이 있으면 서버가 거절' : v === 'claude' ? 'Claude 음성 기능' : '화면 글자로만 안내', !!v)}
     </div>
     <div class="btns" style="justify-content:flex-end;margin-top:14px"><button class="btn sec" data-close>닫기</button><button class="btn pri" data-close data-go="settings">연결 설정</button></div>`);
@@ -765,6 +799,8 @@ async function organize() {
     } catch (e) {
       if (e && e.code === 'not_granted') { D().settings.ai = false; persist(); }
       if (e && e.code === 'auth') showGateLater();
+      if (e && e.code === 'http_429') toast('무료 AI 모델이 붐벼서 이번엔 기기 안 규칙으로 정리했어요');
+      else if (e && /^http_5/.test(e.code || '')) toast('AI 서버가 응답하지 않아 기기 안 규칙으로 정리했어요');
       drafts = null;
     }
   }
@@ -1020,7 +1056,7 @@ VIEWS.settings = () => {
     ${sw('watermark', '화면 워터마크', '역할·시각을 옅게 깔아, 화면을 찍어 돌리는 일을 조심하게 해요 (완전히 막지는 못해요)')}
     <div class="field" style="margin-top:12px"><label>기관 이름 (서류·안내문에 표시)</label><input class="inp" data-set-s="orgName" maxlength="40" placeholder="예) 행복종합사회복지관" value="${esc(st.orgName || '')}"></div>
     ${sw('logiVoice', '보리 목소리', voiceProvider() ? `${PROV_NAME[voiceProvider()]} 목소리로 안내를 읽어요` : '이 환경에서는 소리를 쓸 수 없어요')}
-    <div class="btns" style="margin-top:14px"><button class="btn sec" data-act="tourStart">${icon('help')}둘러보기 다시 하기</button></div></div>
+    <div class="btns" style="margin-top:14px"><button class="btn sec" data-act="tourStart">${icon('help')}둘러보기 다시 하기</button><button class="btn pri" data-act="selfTest">${icon('check')}연결 점검</button></div></div>
     <div class="card"><h3>시설</h3><p class="hint">지금: ${esc(facName(D()))} (${site().name}) · 등록된 시설 ${Object.keys(APP.data.fac).length}곳. 시설마다 대상자·기록·열람 기록이 따로 보관돼요.</p>
       <div class="btns" style="margin-top:10px"><button class="btn sm pri" data-act="facPick">${icon('home')}시설 바꾸기·추가</button></div>
       <h3 style="margin-top:22px">단축키</h3><div class="hint" style="line-height:2"><span class="kbd">N</span> 새 기록 · <span class="kbd">L</span> 잠그기 · <span class="kbd">?</span> 도움말 · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> 정리하기</div>
@@ -1095,6 +1131,7 @@ const ACT = {
   libRestore: el => { const d = D().docs.find(x => x.id === el.dataset.id); d.deleted = false; audit('서류 되살림', d.title); persist(); render(); },
   libPurge: el => { const d = D().docs.find(x => x.id === el.dataset.id); const m = modal(`<h3 style="color:var(--red)">영구 삭제</h3><p style="font-size:14px">"${esc(d.title)}"을(를) 영구 삭제할까요? 되돌릴 수 없어요.</p><div class="btns" style="justify-content:flex-end"><button class="btn sec" data-close>취소</button><button class="btn dng" id="pgOk">영구 삭제</button></div>`); $('#pgOk', m.el).onclick = () => { D().docs = D().docs.filter(x => x.id !== d.id); audit('서류 영구 삭제', d.title); persist(); m.close(); render(); }; },
   conn: () => connModal(),
+  selfTest: () => selfTest(),
   xferRevoke: () => { APP.data.xfer = { ok: false, at: new Date().toISOString() }; audit('해외 전송 동의 철회', ''); persist(); render(); toast('철회했어요. 이제 이 기기 안에서만 정리해요'); },
   facPick: () => facModal(),
   quick: el => { const t = $('#recText'); const q = el.dataset.q; t.value = (t.value.trim() ? t.value.trim() + ', ' : '') + q; APP.recText = t.value; updatePreview(); t.focus(); },

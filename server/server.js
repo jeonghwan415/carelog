@@ -13,10 +13,16 @@ const crypto = require('crypto');
 const PORT = +process.env.PORT || 3000;
 const ACCESS_CODE = process.env.ACCESS_CODE || '';               // 비우면 접속 코드 없이 열림 (권장하지 않음)
 const OR_KEY = process.env.OPENROUTER_API_KEY || '';
-const OR_MODEL = process.env.OPENROUTER_MODEL || 'anthropic/claude-haiku-4.5';
+// AI_MODE=demo  : 무료 모델로 시연 (가상 데이터 전용). 무료 제공사는 입력을 기록·학습할 수 있다.
+// AI_MODE=secure: 데이터 수집을 거부하는 제공사만 사용 (실제 운영용, 유료 모델)
+const AI_MODE = process.env.AI_MODE === 'demo' ? 'demo' : 'secure';
+const FREE_MODELS = 'google/gemma-4-31b-it:free,nvidia/nemotron-3.5-lightning:free,baidu/ernie-5.5-flash-preview:free';
+const OR_MODELS = (process.env.OPENROUTER_MODEL || (AI_MODE === 'demo' ? FREE_MODELS : 'anthropic/claude-haiku-4.5')).split(',').map(x => x.trim()).filter(Boolean).slice(0, 3);
+const OR_MODEL = OR_MODELS[0];
 const EL_KEY = process.env.ELEVENLABS_API_KEY || '';
 const EL_VOICE = process.env.ELEVENLABS_VOICE_ID || '';
-const EL_MODEL = process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2';
+// 무료 요금제에서는 글자당 크레딧이 적게 드는 flash 모델이 기본 (한국어 지원)
+const EL_MODEL = process.env.ELEVENLABS_MODEL_ID || (AI_MODE === 'demo' ? 'eleven_flash_v2_5' : 'eleven_multilingual_v2');
 const MOCK = process.env.MOCK === '1';                          // 키 없이 시험할 때
 const SESSION_HOURS = +process.env.SESSION_HOURS || 8;
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
@@ -119,14 +125,17 @@ async function openrouter(prompt, task) {
     headers: { 'Authorization': `Bearer ${OR_KEY}`, 'Content-Type': 'application/json', 'X-Title': 'CareLog' },
     body: JSON.stringify({
       model: OR_MODEL,
+      ...(OR_MODELS.length > 1 ? { models: OR_MODELS } : {}),
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }],
       temperature: 0.2,
       max_tokens: task === 'polish' ? 2500 : 900,
-      // 데이터 수집(학습 등)을 하는 제공자로는 보내지 않는다
-      provider: { data_collection: 'deny' }
+      // 운영 모드: 데이터 수집(학습 등)을 하는 제공자로는 보내지 않는다
+      // 시연 모드: 무료 모델은 대부분 수집을 허용하므로 막지 않는다 (가상 데이터 전용)
+      provider: { data_collection: AI_MODE === 'demo' ? 'allow' : 'deny' }
     }),
     signal: AbortSignal.timeout(45000)
   });
+  if (r.status === 429) throw Object.assign(new Error('openrouter 429'), { code: 429 });
   if (!r.ok) throw Object.assign(new Error('openrouter ' + r.status), { code: 502 });
   const j = await r.json();
   return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
@@ -163,7 +172,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/status' && req.method === 'GET') {
         return send(res, 200, {
           server: true, gate: !!ACCESS_CODE, authed: authed(req),
-          ai: (OR_KEY || MOCK) ? { provider: MOCK ? 'mock' : 'openrouter', model: MOCK ? 'mock' : OR_MODEL, dataCollection: 'deny' } : null,
+          ai: (OR_KEY || MOCK) ? { provider: MOCK ? 'mock' : 'openrouter', model: MOCK ? 'mock' : OR_MODELS.join(', '), mode: AI_MODE, dataCollection: AI_MODE === 'demo' ? 'allow' : 'deny' } : null,
           tts: (EL_KEY && EL_VOICE) || MOCK ? { provider: MOCK ? 'mock' : 'elevenlabs' } : null,
           stores: 'nothing'
         });
@@ -186,7 +195,7 @@ const server = http.createServer(async (req, res) => {
         if (!['organize', 'polish', 'handover'].includes(task) || typeof prompt !== 'string' || prompt.length > 12000) return send(res, 400, { error: 'bad request' });
         const s = scrub(prompt);
         const text = await openrouter(s.text, task);
-        return send(res, 200, { text, scrubbed: s.hits, provider: MOCK ? 'mock' : 'openrouter', model: MOCK ? 'mock' : OR_MODEL });
+        return send(res, 200, { text, scrubbed: s.hits, provider: MOCK ? 'mock' : 'openrouter', model: MOCK ? 'mock' : OR_MODEL, mode: AI_MODE });
       }
       if (url.pathname === '/api/tts' && req.method === 'POST') {
         if (!(EL_KEY && EL_VOICE) && !MOCK) return send(res, 503, { error: '음성 미설정' });
@@ -208,6 +217,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(PORT, () => {
-  console.log(`CareLog server on :${PORT} · gate:${!!ACCESS_CODE} · ai:${OR_KEY ? 'openrouter' : MOCK ? 'mock' : 'off'} · tts:${EL_KEY && EL_VOICE ? 'elevenlabs' : MOCK ? 'mock' : 'off'}`);
+  console.log(`CareLog server on :${PORT} · mode:${AI_MODE} · gate:${!!ACCESS_CODE} · ai:${OR_KEY ? 'openrouter ' + OR_MODELS.join('|') : MOCK ? 'mock' : 'off'} · tts:${EL_KEY && EL_VOICE ? 'elevenlabs' : MOCK ? 'mock' : 'off'}`);
   if (!ACCESS_CODE) console.warn('⚠ ACCESS_CODE가 비어 있어요. 운영에서는 꼭 설정하세요.');
 });

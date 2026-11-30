@@ -253,7 +253,7 @@ function buildSeed(site) {
     return { id: uid(), no, subjectId: subjects[si].id, date: daysAgo(ago), time: pad(9 + (no % 8)) + ':' + pad((no * 7) % 60), raw, summary: r.summary, cats: r.cats, priority: r.priority, urgent: r.urgent, followup: r.followup, confirmed: true, by: ago ? '이전 근무자' : '나', ai: false };
   }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).map((r, i) => ({ ...r, no: i + 1 }));
   return {
-    v: 1, site, subjects, records, nextNo: records.length + 1,
+    v: 1, site, demo: true, subjects, records, nextNo: records.length + 1,
     handovers: [], audit: [], acks: {}, docs: [],
     rules: { days: 7, emotion: 3, absence: 2, meal: 2 },
     settings: { lockMin: 5, retention: 365, bigText: false, logi: true, logiVoice: false, ai: true, role: 'staff', privacyScreen: true, watermark: true, orgName: '' },
